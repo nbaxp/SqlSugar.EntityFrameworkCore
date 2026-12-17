@@ -3,28 +3,8 @@
   <PropertyGroup>
     <RootNamespace>SqlSugar.EntityFrameworkCore</RootNamespace>
     <AssemblyName>SqlSugar.EntityFrameworkCore</AssemblyName>
-    <PackageId>SqlSugar.EntityFrameworkCore</PackageId>
-    <Authors>nbaxp</Authors>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Description>基于 SqlSugar 的 EF Core Provider：UseSqlSugar() 接管 LINQ 查询执行与 SaveChanges。</Description>
-    <RepositoryUrl>https://github.com/nbaxp/SqlSugar.EntityFrameworkCore</RepositoryUrl>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageProjectUrl>https://github.com/nbaxp/SqlSugar.EntityFrameworkCore</PackageProjectUrl>
-    <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-    <EmbedUntrackedSources>true</EmbedUntrackedSources>
-    <Deterministic>true</Deterministic>
-    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
-    <!-- 本库只声明真正使用的包；不把 SqlSugarCore 的传递依赖（如 Microsoft.Data.Sqlite）提升为顶层依赖并钉版本。 -->
-    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
     <!-- 本库接管 EF Core 的 IQueryCompiler（内部 API），需抑制 EF1001。 -->
     <NoWarn>$(NoWarn);EF1001</NoWarn>
-    <!-- 版本由 git tag（v*）推导。
-         前缀必须写：空前缀下 MinVer 8 会把 v0.1.0 判为非版本 tag 并忽略（已实测）。
-         下限只决定“无任何 tag 时”的起点：不写为 0.0.0-alpha，写 0.1 为 0.1.0-alpha；不影响 tag 在 HEAD 时的出包版本。 -->
-    <MinVerTagPrefix>v</MinVerTagPrefix>
-    <MinVerMinimumMajorMinor>0.1</MinVerMinimumMajorMinor>
   </PropertyGroup>
 
   <!-- 包版本统一由仓库根的 Directory.Packages.props（中央包管理）提供。 -->
@@ -32,13 +12,6 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="SqlSugarCore" />
-    <!-- 版本由 git tag（v*）推导，本地无 tag 时为 0.1.0-alpha.0.N。 -->
-    <PackageReference Include="MinVer" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="all" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>

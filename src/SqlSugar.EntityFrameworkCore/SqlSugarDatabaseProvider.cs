@@ -6,7 +6,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// <summary>
 /// 声明 SqlSugar 为 EF Core 的数据库提供程序。
 /// </summary>
-internal sealed class SqlSugarDatabaseProvider : IDatabaseProvider
+public sealed class SqlSugarDatabaseProvider : IDatabaseProvider
 {
     /// <inheritdoc />
     public string Name => "SqlSugar";

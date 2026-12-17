@@ -14,7 +14,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// 事务由调用方负责提交/回滚，这里只在结束时**解除绑定**。</item>
 /// </list>
 /// </summary>
-internal sealed class SqlSugarDbContextTransaction : IDbContextTransaction
+public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
 {
     private readonly SqlSugarClient _client;
     private readonly DbTransaction? _externalTransaction;

@@ -16,7 +16,7 @@ namespace SqlSugar.EntityFrameworkCore.Query.Internal;
 /// EF Core 查询表达式 → SqlSugar 查询的执行引擎。
 /// 负责解析表达式树、构建 <see cref="ISugarQueryable{T}"/> 并执行终止运算符。
 /// </summary>
-internal static class SqlSugarQueryEngine
+public static class SqlSugarQueryEngine
 {
     /// <summary>被忽略的 EF Core 标记方法（跟踪/过滤器/Include 等，第一阶段直接透传）。</summary>
     internal static readonly HashSet<string> IgnoredMethods =
@@ -297,7 +297,7 @@ internal static class SqlSugarQueryEngine
     }
 
     /// <summary>返回跟踪委托；null 表示该结果无需跟踪（非实体、NoTracking 或上下文缺省）。</summary>
-    internal static Func<object, object>? EnsureTrackable(Type elementType, DbContext? context, SqlSugarQueryPlan plan)
+    private static Func<object, object>? EnsureTrackable(Type elementType, DbContext? context, SqlSugarQueryPlan plan)
     {
         if (context is null || plan.NoTracking)
         {
@@ -436,7 +436,7 @@ internal static class SqlSugarQueryEngine
             plan.Steps.AddRange(steps);
         }
 
-        new IncludePathCollector(plan.IncludePaths, plan.IncludeFilters).Visit(translateSource);
+        new IncludePathCollector(plan.IncludePaths).Visit(translateSource);
 
         // 集合导航上的 Any（如 x.Items.Any(i => i.Name == keyword)）重写为带外键关联的实体子查询（EXISTS），
         // 使部分“导航访问”不再需要回退客户端求值。
@@ -624,8 +624,8 @@ internal static class SqlSugarQueryEngine
     internal static LambdaExpression RebindContext(LambdaExpression filter, DbContext context)
         => (LambdaExpression)new ContextRebindingVisitor(context).Visit(filter)!;
 
-    /// <summary>收集 Include / ThenInclude 的导航路径（支持表达式与字符串两种重载）及过滤式 Include 的谓词。</summary>
-    private sealed class IncludePathCollector(List<string> paths, Dictionary<string, LambdaExpression> filters) : ExpressionVisitor
+    /// <summary>收集 Include / ThenInclude 的导航路径（支持表达式与字符串两种重载）。</summary>
+    private sealed class IncludePathCollector(List<string> paths) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> _paths = [];
 
@@ -638,16 +638,12 @@ internal static class SqlSugarQueryEngine
                 return node;
             }
 
-            var target = GetIncludeTarget(node.Arguments[1]);
-            if (target is null)
+            var member = GetMemberName(node.Arguments[1]);
+            if (member is null)
             {
-                // 不能静默丢弃：丢掉 Include 会让导航为空（结果错误），必须明确报错。
-                throw new NotSupportedException(
-                    $"SqlSugar Provider 暂不支持该 Include 形状：{node.Arguments[1]}。"
-                    + "仅支持普通导航属性与 `导航.Where(谓词)`（谓词只允许直接使用被 Include 实体的标量属性）。");
+                return node;
             }
 
-            var (member, predicate) = target.Value;
             var path = node.Method.Name == "ThenInclude" && _paths.TryGetValue(node.Arguments[0], out var parent)
                 ? $"{parent}.{member}"
                 : member;
@@ -658,46 +654,23 @@ internal static class SqlSugarQueryEngine
                 paths.Add(path);
             }
 
-            if (predicate is not null)
-            {
-                filters[path] = predicate;
-            }
-
             return node;
         }
 
-        private static (string Path, LambdaExpression? Predicate)? GetIncludeTarget(Expression selector)
+        private static string? GetMemberName(Expression selector)
         {
-            selector = StripQuote(selector);
-
-            if (selector is ConstantExpression { Value: string name })
+            if (selector is UnaryExpression { NodeType: ExpressionType.Quote } quote)
             {
-                return (name, null);
+                selector = quote.Operand;
             }
 
-            if (selector is not LambdaExpression lambda)
+            return selector switch
             {
-                return null;
-            }
-
-            if (Unwrap(lambda.Body) is { } member)
-            {
-                return (member.Member.Name, null);
-            }
-
-            // 过滤式 Include 的简单形状：`导航.Where(谓词)`（集合导航上是 Enumerable.Where，若为 IQueryable 则带 Quote）。
-            if (lambda.Body is MethodCallExpression { Method.Name: "Where", Arguments.Count: 2 } where
-                && Unwrap(where.Arguments[0]) is { } whereMember
-                && StripQuote(where.Arguments[1]) is LambdaExpression predicate)
-            {
-                return (whereMember.Member.Name, predicate);
-            }
-
-            return null;
+                ConstantExpression { Value: string name } => name,
+                LambdaExpression lambda => Unwrap(lambda.Body)?.Member.Name,
+                _ => null
+            };
         }
-
-        private static Expression StripQuote(Expression expression)
-            => expression is UnaryExpression { NodeType: ExpressionType.Quote } quote ? quote.Operand : expression;
 
         private static MemberExpression? Unwrap(Expression expression)
             => expression is UnaryExpression { NodeType: ExpressionType.Convert } convert

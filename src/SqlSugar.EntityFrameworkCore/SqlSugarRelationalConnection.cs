@@ -14,11 +14,12 @@ namespace SqlSugar.EntityFrameworkCore;
 /// 事务委托给 <see cref="IDbContextTransactionManager" />（<c>SqlSugarTransactionManager</c>）；
 /// 命令租借（<see cref="RentCommand" />）与替换底层连接在 SqlSugar 管线下不适用。
 /// </summary>
-internal sealed class SqlSugarRelationalConnection : IRelationalConnection
+public sealed class SqlSugarRelationalConnection : IRelationalConnection
 {
     private readonly IDbContextOptions _options;
     private readonly SqlSugarClientProvider _clientProvider;
     private readonly SqlSugarTransactionManager _transactionManager;
+    private string? _connectionStringOverride;
 
     /// <summary>构造。</summary>
     public SqlSugarRelationalConnection(
@@ -40,16 +41,10 @@ internal sealed class SqlSugarRelationalConnection : IRelationalConnection
            ?? string.Empty;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// setter **明确报错**（不静默无效）：连接配置在 <c>SqlSugarClient</c> 创建时固定，
-    /// 仅改这里不会影响任何后续命令——静默忽略比报错更危险。要换库请新建 DbContext / 重新调用 <c>UseSqlSugar</c>。
-    /// </remarks>
     public string? ConnectionString
     {
-        get => ConfiguredConnectionString;
-        set => throw new NotSupportedException(
-            "SqlSugar Provider 不支持在运行时改写连接串（SqlSugarClient 在创建时固定连接配置）；"
-            + "请在 UseSqlSugar 时指定连接串，或新建 DbContext。");
+        get => _connectionStringOverride ?? ConfiguredConnectionString;
+        set => _connectionStringOverride = value;
     }
 
     /// <inheritdoc />

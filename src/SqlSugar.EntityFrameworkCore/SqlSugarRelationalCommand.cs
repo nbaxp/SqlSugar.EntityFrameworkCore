@@ -13,7 +13,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// 供 <c>Database.ExecuteSqlRaw</c> / <c>ExecuteSqlInterpolated</c> 使用（EF 在执行前会把
 /// <c>{0}</c>/<c>{1}</c> 占位符交给 <see cref="IRelationalCommand" /> 自行绑定）。
 /// </summary>
-internal sealed class SqlSugarRelationalCommand : IRelationalCommand
+public sealed class SqlSugarRelationalCommand : IRelationalCommand
 {
     private readonly SqlSugarClientProvider _clientProvider;
     private readonly string _sql;

@@ -34,7 +34,7 @@ public sealed class SqlSugarOptionsExtension : RelationalOptionsExtension
     {
         _connectionString = copyFrom._connectionString;
         _connection = copyFrom._connection;
-        DatabaseType = copyFrom.DatabaseType;
+        DbType = copyFrom.DbType;
         IsAutoCloseConnection = copyFrom.IsAutoCloseConnection;
     }
 
@@ -42,13 +42,13 @@ public sealed class SqlSugarOptionsExtension : RelationalOptionsExtension
         SqlSugarOptionsExtension copyFrom,
         string? connectionString,
         DbConnection? connection,
-        SugarDbType databaseType,
+        SugarDbType dbType,
         bool isAutoCloseConnection)
         : this(copyFrom)
     {
         _connectionString = connectionString ?? string.Empty;
         _connection = connection;
-        DatabaseType = databaseType;
+        DbType = dbType;
         IsAutoCloseConnection = isAutoCloseConnection;
     }
 
@@ -61,11 +61,8 @@ public sealed class SqlSugarOptionsExtension : RelationalOptionsExtension
     /// <summary>外部连接（非空时 Provider 采用它，且不自动关闭）。</summary>
     public override DbConnection? Connection => _connection;
 
-    /// <summary>数据库类型（SqlSugar 的 <c>DbType</c>，新增方言无需改本库）。</summary>
-    public SugarDbType DatabaseType { get; private set; } = SugarDbType.Sqlite;
-
-    /// <summary>SqlSugar 数据库类型（库内使用的别名）。</summary>
-    internal SugarDbType DbType => DatabaseType;
+    /// <summary>SqlSugar 数据库类型。</summary>
+    public SugarDbType DbType { get; private set; } = SugarDbType.Sqlite;
 
     /// <summary>是否自动开关连接。</summary>
     public bool IsAutoCloseConnection { get; private set; } = true;
@@ -74,12 +71,12 @@ public sealed class SqlSugarOptionsExtension : RelationalOptionsExtension
     protected override RelationalOptionsExtension Clone() => new SqlSugarOptionsExtension(this);
 
     /// <summary>用连接字符串配置复制当前扩展。</summary>
-    public SqlSugarOptionsExtension With(string connectionString, SugarDbType databaseType, bool isAutoCloseConnection)
-        => new(this, connectionString, connection: null, databaseType, isAutoCloseConnection);
+    public SqlSugarOptionsExtension With(string connectionString, SugarDbType dbType, bool isAutoCloseConnection)
+        => new(this, connectionString, connection: null, dbType, isAutoCloseConnection);
 
     /// <summary>用**外部连接**配置复制当前扩展（不自动关闭连接，连接由调用方持有）。</summary>
-    public SqlSugarOptionsExtension With(DbConnection connection, SugarDbType databaseType)
-        => new(this, connection.ConnectionString, connection, databaseType, isAutoCloseConnection: false);
+    public SqlSugarOptionsExtension With(DbConnection connection, SugarDbType dbType)
+        => new(this, connection.ConnectionString, connection, dbType, isAutoCloseConnection: false);
 
     /// <inheritdoc />
     public override void ApplyServices(IServiceCollection services) => services.AddEntityFrameworkSqlSugar();

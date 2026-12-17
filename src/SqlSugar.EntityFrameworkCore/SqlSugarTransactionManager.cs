@@ -11,7 +11,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// SqlSugar Provider 的事务管理器：把 EF Core 事务映射到 SqlSugar Ado 事务，
 /// 并支持**接管外部事务**（<c>Database.UseTransaction</c>，与 ADO.NET 共用事务）。
 /// </summary>
-internal sealed class SqlSugarTransactionManager : IRelationalTransactionManager
+public sealed class SqlSugarTransactionManager : IRelationalTransactionManager
 {
     private readonly SqlSugarClientProvider _clientProvider;
     private SqlSugarDbContextTransaction? _currentTransaction;

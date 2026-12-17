@@ -6,7 +6,7 @@ namespace SqlSugar.EntityFrameworkCore.Query.Internal;
 /// SqlSugar Provider 的查询翻译访问器工厂占位实现。
 /// 本 Provider 在 <c>IQueryCompiler</c> 层接管查询，不会走到 EF Core 的翻译管线。
 /// </summary>
-internal sealed class SqlSugarQueryableMethodTranslatingExpressionVisitorFactory
+public sealed class SqlSugarQueryableMethodTranslatingExpressionVisitorFactory
     : IQueryableMethodTranslatingExpressionVisitorFactory
 {
     /// <inheritdoc />

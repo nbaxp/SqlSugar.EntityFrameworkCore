@@ -6,7 +6,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// SqlSugar Provider 的类型映射源：为标量类型提供最小映射，使 EF Core 模型可完成构建。
 /// 列类型推导与类型转换由 SqlSugar 负责。
 /// </summary>
-internal sealed class SqlSugarTypeMappingSource : TypeMappingSource
+public sealed class SqlSugarTypeMappingSource : TypeMappingSource
 {
     /// <summary>SqlSugar 可直接处理的标量类型。</summary>
     private static readonly HashSet<Type> SupportedTypes =

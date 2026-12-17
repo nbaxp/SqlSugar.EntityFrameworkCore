@@ -7,7 +7,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// <see cref="IRawSqlCommandBuilder" /> 实现：为 <c>Database.ExecuteSqlRaw</c> / <c>ExecuteSqlInterpolated</c>
 /// 构建由 SqlSugar <c>Ado</c> 执行的命令（见 <see cref="SqlSugarRelationalCommand" />）。
 /// </summary>
-internal sealed class SqlSugarRawSqlCommandBuilder : IRawSqlCommandBuilder
+public sealed class SqlSugarRawSqlCommandBuilder : IRawSqlCommandBuilder
 {
     private readonly SqlSugarClientProvider _clientProvider;
 

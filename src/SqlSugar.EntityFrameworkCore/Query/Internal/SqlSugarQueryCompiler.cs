@@ -16,7 +16,7 @@ namespace SqlSugar.EntityFrameworkCore.Query.Internal;
 /// 把 EF Core 的查询表达式转交给 SqlSugar 执行。
 /// EF Core 负责 LINQ API 与表达式树，SqlSugar 负责 SQL 生成与数据库执行。
 /// </summary>
-internal sealed class SqlSugarQueryCompiler : IQueryCompiler
+public sealed class SqlSugarQueryCompiler : IQueryCompiler
 {
     private static readonly MethodInfo ExecuteTaskMethod = typeof(SqlSugarQueryCompiler)
         .GetMethod(nameof(ExecuteTaskCore), BindingFlags.Instance | BindingFlags.NonPublic)!;

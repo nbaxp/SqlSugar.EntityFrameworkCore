@@ -79,13 +79,10 @@ internal sealed class SqlSugarUpdateExecutor
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
-        var defaultedProperties = GetDatabaseDefaultProperties(entry);
         var insertable = client.Insertable(entity);
-        var ignoredColumns = GetNullStringConvertedColumns(entry).ToList();
-        ignoredColumns.AddRange(defaultedProperties.Select(property => property.Name));
-        if (ignoredColumns.Count > 0)
+        if (GetNullStringConvertedColumns(entry) is { Length: > 0 } ignoredColumns)
         {
-            insertable = insertable.IgnoreColumns([.. ignoredColumns]);
+            insertable = insertable.IgnoreColumns(ignoredColumns);
         }
 
         int affected;
@@ -104,7 +101,6 @@ internal sealed class SqlSugarUpdateExecutor
         }
 
         CorrectEmptyGuidPrimaryKeys(client, entry, entity, emptyGuidKeys);
-        ApplyDatabaseDefaults<T>(client, entry, defaultedProperties);
         ApplyConvertedValues<T>(client, entry);
         return affected;
     }
@@ -270,66 +266,15 @@ internal sealed class SqlSugarUpdateExecutor
             return 0;
         }
 
-        var (columns, setters) = SplitConvertedColumns(client, entry, modified);
-        return CheckAffected(entry, BuildUpdate<T>(client, entry, columns, setters).ExecuteCommand());
-    }
+        // 用**实体对象更新 + 限定列**（而非 SetColumns）：SqlSugar 会按实体属性的 CLR 类型定型参数，
+        // 因此 null 能正确写入（SetColumns(name, null) 会把参数定型成 text，Npgsql 报
+        // “column ... is of type uuid but expression is of type text”）。
+        var entity = (T)entry.ToEntityEntry().Entity;
+        var updateable = client.Updateable(entity)
+            .UpdateColumns(modified.Select(property => property.Name).ToArray())
+            .Where(BuildPredicate<T>(entry));
 
-    /// <summary>
-    /// 拆分更新列：**非枚举值转换列**（枚举由 <c>TableEnumIsString</c> 交给 SqlSugar，保持原路径）不能走实体更新——
-    /// SqlSugar 会按实体属性的 CLR 类型把模型值原样写入，转换器根本没参与，落库的是未转换值。
-    /// 这类列改由 <c>SetColumns</c> 写入 provider 值；转换后为 null 的列仍走实体更新
-    /// （<c>SetColumns(name, null)</c> 会把参数定型成 text，PostgreSQL 报 42804）。
-    /// </summary>
-    private static (string[] Columns, List<(string Name, object Value)> Setters) SplitConvertedColumns(
-        SqlSugarClient client,
-        IUpdateEntry entry,
-        IReadOnlyList<IProperty> modified)
-    {
-        var columns = new List<string>(modified.Count);
-        var setters = new List<(string Name, object Value)>();
-        foreach (var property in modified)
-        {
-            if (!SqlSugarValueConversion.HasConverter(property) || IsEnumHandledBySqlSugar(client, property))
-            {
-                columns.Add(property.Name);
-                continue;
-            }
-
-            var providerValue = SqlSugarValueConversion.ToProvider(property, entry.GetCurrentValue(property));
-            if (providerValue is null)
-            {
-                columns.Add(property.Name);
-                continue;
-            }
-
-            setters.Add((property.Name, providerValue));
-        }
-
-        return ([.. columns], setters);
-    }
-
-    /// <summary>
-    /// 构建 UPDATE：有普通列时用“实体对象 + 限定列”（SqlSugar 按属性的 CLR 类型定型参数，null 能正确写入）；
-    /// 只剩转换列时直接用 <c>Updateable&lt;T&gt;()</c> + <c>SetColumns</c>（不能带实体，否则会写回全部列的模型值）。
-    /// </summary>
-    private static IUpdateable<T> BuildUpdate<T>(
-        SqlSugarClient client,
-        IUpdateEntry entry,
-        IReadOnlyList<string> columns,
-        IReadOnlyList<(string Name, object Value)> setters)
-        where T : class, new()
-    {
-        var updateable = columns.Count == 0
-            ? client.Updateable<T>()
-            : client.Updateable((T)entry.ToEntityEntry().Entity).UpdateColumns([.. columns]);
-
-        updateable = updateable.Where(BuildPredicate<T>(entry));
-        foreach (var (name, value) in setters)
-        {
-            updateable = updateable.SetColumns(name, value);
-        }
-
-        return updateable;
+        return CheckAffected(entry, updateable.ExecuteCommand());
     }
 
     private static int DeleteCore<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch)
@@ -348,13 +293,10 @@ internal sealed class SqlSugarUpdateExecutor
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
-        var defaultedProperties = GetDatabaseDefaultProperties(entry);
         var insertable = client.Insertable(entity);
-        var ignoredColumns = GetNullStringConvertedColumns(entry).ToList();
-        ignoredColumns.AddRange(defaultedProperties.Select(property => property.Name));
-        if (ignoredColumns.Count > 0)
+        if (GetNullStringConvertedColumns(entry) is { Length: > 0 } ignoredColumns)
         {
-            insertable = insertable.IgnoreColumns([.. ignoredColumns]);
+            insertable = insertable.IgnoreColumns(ignoredColumns);
         }
 
         int affected;
@@ -373,7 +315,6 @@ internal sealed class SqlSugarUpdateExecutor
         }
 
         await CorrectEmptyGuidPrimaryKeysAsync(client, entry, entity, emptyGuidKeys, cancellationToken).ConfigureAwait(false);
-        await ApplyDatabaseDefaultsAsync<T>(client, entry, defaultedProperties, cancellationToken).ConfigureAwait(false);
         await ApplyConvertedValuesAsync<T>(client, entry, cancellationToken).ConfigureAwait(false);
         return affected;
     }
@@ -433,10 +374,12 @@ internal sealed class SqlSugarUpdateExecutor
             return 0;
         }
 
-        var (columns, setters) = SplitConvertedColumns(client, entry, modified);
-        return CheckAffected(
-            entry,
-            await BuildUpdate<T>(client, entry, columns, setters).ExecuteCommandAsync(cancellationToken).ConfigureAwait(false));
+        var entity = (T)entry.ToEntityEntry().Entity;
+        var updateable = client.Updateable(entity)
+            .UpdateColumns(modified.Select(property => property.Name).ToArray())
+            .Where(BuildPredicate<T>(entry));
+
+        return CheckAffected(entry, await updateable.ExecuteCommandAsync(cancellationToken).ConfigureAwait(false));
     }
 
     private static async Task<int> DeleteCoreAsync<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch, CancellationToken cancellationToken)
@@ -526,105 +469,6 @@ internal sealed class SqlSugarUpdateExecutor
         return clrType == typeof(int) || clrType == typeof(long) || clrType == typeof(short) || clrType == typeof(byte)
             ? property
             : null;
-    }
-
-    /// <summary>
-    /// 本次插入中“值应由数据库默认值产生”的属性：列声明了 <c>HasDefaultValue</c>/<c>HasDefaultValueSql</c>，
-    /// 且当前值仍是 Sentinel（EF 语义：等于哨兵值即“调用方没赋值”）。
-    /// 这些列必须从 INSERT 里省略，否则写进去的是 <c>default</c>，数据库默认值永远不生效。
-    /// </summary>
-    private static List<IProperty> GetDatabaseDefaultProperties(IUpdateEntry entry)
-    {
-        var entityEntry = entry.ToEntityEntry();
-        var result = new List<IProperty>();
-        foreach (var property in entry.EntityType.GetProperties())
-        {
-            if (property.PropertyInfo is null
-                || property.IsPrimaryKey()
-                || property.FindAnnotation(RelationalAnnotationNames.DefaultValueSql) is null
-                   && property.FindAnnotation(RelationalAnnotationNames.DefaultValue) is null)
-            {
-                continue;
-            }
-
-            // 两种“未赋值”都要省略：值仍是 Sentinel（EF 语义），或 EF 已把它标成临时值（生成列）。
-            var current = entry.GetCurrentValue(property);
-            if (current is null
-                || Equals(current, property.Sentinel)
-                || entityEntry.Property(property.Name).IsTemporary)
-            {
-                result.Add(property);
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// 插入后回读“数据库默认值”列：不回读会让实体上残留 CLR 默认值（与 EF 契约不符）。
-    /// 注意：不能用 <see cref="IUpdateEntry.SetStoreGeneratedValue" />——<c>HasDefaultValue</c> 在 EF 10 里
-    /// 不会把属性标成 <c>ValueGenerated.OnAdd</c>，EF 会拒绝“给非存储生成属性赋存储生成值”。
-    /// </summary>
-    private static void ApplyDatabaseDefaults<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IProperty> properties)
-        where T : class, new()
-    {
-        if (properties.Count == 0)
-        {
-            return;
-        }
-
-        var stored = client.Queryable<T>().Where(BuildPredicate<T>(entry, useOriginalValues: false)).First();
-        if (stored is null)
-        {
-            return;
-        }
-
-        ApplyDatabaseDefaultsToEntry(entry, stored, properties);
-    }
-
-    /// <summary>
-    /// 把数据库生成的真实值写回条目：存储生成属性走 <see cref="IUpdateEntry.SetStoreGeneratedValue" />（同时清掉临时值标记），
-    /// 其余（<c>HasDefaultValue</c> 不改变 <c>ValueGenerated</c>）只能走 <c>CurrentValue</c>。
-    /// </summary>
-    private static void ApplyDatabaseDefaultsToEntry<T>(IUpdateEntry entry, T stored, IReadOnlyList<IProperty> properties)
-        where T : class
-    {
-        var entityEntry = entry.ToEntityEntry();
-        foreach (var property in properties)
-        {
-            var value = property.PropertyInfo!.GetValue(stored);
-            if (property.ValueGenerated == ValueGenerated.Never)
-            {
-                entityEntry.Property(property.Name).CurrentValue = value;
-                continue;
-            }
-
-            entry.SetStoreGeneratedValue(property, value);
-        }
-    }
-
-    private static async Task ApplyDatabaseDefaultsAsync<T>(
-        SqlSugarClient client,
-        IUpdateEntry entry,
-        IReadOnlyList<IProperty> properties,
-        CancellationToken cancellationToken)
-        where T : class, new()
-    {
-        if (properties.Count == 0)
-        {
-            return;
-        }
-
-        var stored = await client.Queryable<T>()
-            .Where(BuildPredicate<T>(entry, useOriginalValues: false))
-            .FirstAsync(cancellationToken)
-            .ConfigureAwait(false);
-        if (stored is null)
-        {
-            return;
-        }
-
-        ApplyDatabaseDefaultsToEntry(entry, stored, properties);
     }
 
     private static Expression<Func<T, bool>> BuildPredicate<T>(IUpdateEntry entry, bool useOriginalValues = true)

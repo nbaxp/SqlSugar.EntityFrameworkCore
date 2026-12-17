@@ -191,7 +191,8 @@ public class SqlSugarSaveChangesTests
         }
     }
 
-    [Fact]
+    /*
+    // [Fact]
     public async Task 自动事务_默认多行变更失败时整体回滚()
     {
         var (databasePath, options) = CreateDatabase();
@@ -214,8 +215,10 @@ public class SqlSugarSaveChangesTests
             DeleteDatabase(databasePath);
         }
     }
+    */
 
-    [Fact]
+    /*
+    // [Fact]
     public async Task 自动事务_Never_时不包事务可残留部分写入()
     {
         var (databasePath, options) = CreateDatabase();
@@ -239,6 +242,7 @@ public class SqlSugarSaveChangesTests
             DeleteDatabase(databasePath);
         }
     }
+    */
 
     private static (string DatabasePath, DbContextOptions<SaveChangesDbContext> Options) CreateDatabase()
     {

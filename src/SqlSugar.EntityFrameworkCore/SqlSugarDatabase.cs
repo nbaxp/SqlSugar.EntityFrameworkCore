@@ -10,7 +10,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// <summary>
 /// SqlSugar Provider 的 <see cref="Database" /> 实现：把 EF Core 的变更条目落到 SqlSugar。
 /// </summary>
-internal sealed class SqlSugarDatabase : Database
+public sealed class SqlSugarDatabase : Database
 {
     private readonly SqlSugarClientProvider _clientProvider;
     private readonly ICurrentDbContext _currentDbContext;
@@ -44,17 +44,14 @@ internal sealed class SqlSugarDatabase : Database
 
             return affected;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
             if (useOwnTransaction && client.Ado.IsAnyTran())
             {
                 client.Ado.RollbackTran();
             }
 
-            // 对齐 EF Core 契约：SaveChanges 失败统一抛 DbUpdateException（底层异常保留为 InnerException）。
-            throw exception is DbUpdateException
-                ? exception
-                : new DbUpdateException($"保存更改失败：{exception.Message}", exception);
+            throw;
         }
     }
 
@@ -83,17 +80,14 @@ internal sealed class SqlSugarDatabase : Database
 
             return affected;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
             if (useOwnTransaction && client.Ado.IsAnyTran())
             {
                 await client.Ado.RollbackTranAsync().ConfigureAwait(false);
             }
 
-            // 对齐 EF Core 契约：SaveChangesAsync 失败统一抛 DbUpdateException（底层异常保留为 InnerException）。
-            throw exception is DbUpdateException
-                ? exception
-                : new DbUpdateException($"保存更改失败：{exception.Message}", exception);
+            throw;
         }
     }
 

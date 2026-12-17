@@ -1,30 +1,28 @@
-using SqlSugar;
-
 namespace SqlSugar.EntityFrameworkCore;
 
 /// <summary>
 /// 连接字符串 providers 前缀：<c>sqlsugar-&lt;dbtype&gt;:&lt;connectionString&gt;</c>。
 /// <list type="bullet">
 ///   <item><c>sqlsugar-</c> 表示“使用 SqlSugar Provider”；</item>
-///   <item>后缀是 SqlSugar <see cref="DbType" /> 的名字（如 <c>sqlsugar-sqlite</c>、<c>sqlsugar-mysql</c>、<c>sqlsugar-dm</c>、<c>sqlsugar-kdbndp</c>）；</item>
+///   <item>后缀是数据库类型，会动态映射到 <see cref="global::SqlSugar.DbType" />（如 <c>sqlsugar-sqlite</c>、<c>sqlsugar-mysql</c>、<c>sqlsugar-sqlserver</c>、<c>sqlsugar-postgresql</c>）；</item>
 ///   <item>冒号后为真实连接字符串。</item>
 /// </list>
-/// 后缀按 <see cref="DbType" /> 枚举名解析，SqlSugar 新增方言时本库无需改代码。
+/// 宿主只需一次通用判断，新增数据库类型时无需再改宿主代码。
 /// </summary>
 public static class SqlSugarProviderNames
 {
     /// <summary>Provider 前缀。</summary>
     public const string Prefix = "sqlsugar-";
 
-    /// <summary>常见别名 → 数据库类型（<see cref="DbType" /> 枚举名本身也支持，不区分大小写）。</summary>
-    private static readonly Dictionary<string, DbType> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>常见别名 → SqlSugar 枚举名（枚举名本身也支持，不区分大小写）。</summary>
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["postgres"] = DbType.PostgreSQL,
-        ["pgsql"] = DbType.PostgreSQL,
-        ["npgsql"] = DbType.PostgreSQL,
-        ["mssql"] = DbType.SqlServer,
-        ["sqlserver"] = DbType.SqlServer,
-        ["sqlite3"] = DbType.Sqlite,
+        ["postgres"] = "PostgreSQL",
+        ["pgsql"] = "PostgreSQL",
+        ["npgsql"] = "PostgreSQL",
+        ["mssql"] = "SqlServer",
+        ["sqlserver"] = "SqlServer",
+        ["sqlite3"] = "Sqlite",
     };
 
     /// <summary>该 provider 名是否属于 SqlSugar 前缀。</summary>
@@ -32,10 +30,10 @@ public static class SqlSugarProviderNames
         => !string.IsNullOrWhiteSpace(providerName)
            && providerName.Trim().StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>解析 <c>sqlsugar-&lt;dbtype&gt;</c> → <see cref="DbType" />。失败返回 false。</summary>
-    public static bool TryParse(string? providerName, out DbType databaseType)
+    /// <summary>解析 <c>sqlsugar-&lt;dbtype&gt;</c> → <see cref="global::SqlSugar.DbType" />。失败返回 false。</summary>
+    public static bool TryParse(string? providerName, out global::SqlSugar.DbType dbType)
     {
-        databaseType = default;
+        dbType = default;
         if (!Matches(providerName))
         {
             return false;
@@ -47,12 +45,11 @@ public static class SqlSugarProviderNames
             return false;
         }
 
-        if (Aliases.TryGetValue(suffix, out var aliased))
+        if (Aliases.TryGetValue(suffix, out var canonical))
         {
-            databaseType = aliased;
-            return true;
+            suffix = canonical;
         }
 
-        return Enum.TryParse(suffix, ignoreCase: true, out databaseType) && Enum.IsDefined(databaseType);
+        return Enum.TryParse(suffix, ignoreCase: true, out dbType) && Enum.IsDefined(dbType);
     }
 }

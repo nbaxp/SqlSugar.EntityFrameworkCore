@@ -53,18 +53,29 @@ await using (var scope = provider.CreateAsyncScope())
     Console.WriteLine("建库建表完成");
 }
 
-// ③ 运行期：CRUD、AsNoTracking/Include、审计拦截器、ChangeTracker.Clear、ExecuteSqlRaw、显式事务、ExecuteDelete。
+// ③ 运行期：Guid 主键 / 枚举存字符串 / 时间存 UTC、全局过滤器（软删 + 租户）、乐观锁归档、
+//    Include（含自引用树）、审计拦截器、ChangeTracker.Clear、ExecuteSqlRaw、显式事务、ExecuteDelete。
 await using (var scope = provider.CreateAsyncScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
+    var now = DateTime.UtcNow;
+    var otherTenant = Guid.NewGuid();
 
-    var customer = new Customer { Name = "示例客户" };
+    var customer = new Customer { Id = Guid.NewGuid(), Name = "示例客户", TenantId = context.TenantId, CreatedAt = now };
     context.Set<Customer>().Add(customer);
     await context.SaveChangesAsync();
 
     context.Set<Order>().AddRange(
-        new Order { Code = "A-001", Amount = 99.5m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow },
-        new Order { Code = "A-002", Amount = 199m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow });
+        new Order { Id = Guid.NewGuid(), Code = "A-001", Amount = 99.5m, Status = OrderStatus.Draft, CustomerId = customer.Id, TenantId = context.TenantId, CreatedAt = now },
+        new Order { Id = Guid.NewGuid(), Code = "A-002", Amount = 199m, Status = OrderStatus.Paid, CustomerId = customer.Id, TenantId = context.TenantId, CreatedAt = now },
+        // 另一租户的数据：默认查询应当看不见（租户过滤器）。
+        new Order { Id = Guid.NewGuid(), Code = "B-001", Amount = 5m, Status = OrderStatus.Draft, CustomerId = customer.Id, TenantId = otherTenant, CreatedAt = now });
+    await context.SaveChangesAsync();
+
+    var rootCategory = new Category { Id = Guid.NewGuid(), Number = "C-1", Name = "根分类", TenantId = context.TenantId, CreatedAt = now };
+    context.Set<Category>().AddRange(
+        rootCategory,
+        new Category { Id = Guid.NewGuid(), Number = "C-1-1", Name = "子分类", Parent = rootCategory, TenantId = context.TenantId, CreatedAt = now });
     await context.SaveChangesAsync();
 
     var orders = await context.Set<Order>()
@@ -72,27 +83,35 @@ await using (var scope = provider.CreateAsyncScope())
         .Include(order => order.Customer)
         .OrderBy(order => order.Code)
         .ToListAsync();
-    Console.WriteLine($"查到 {orders.Count} 条：{string.Join(", ", orders.Select(order => $"{order.Code}={order.Amount}/{order.Customer.Name}/by={order.UpdatedBy}"))}");
+    Console.WriteLine($"默认查询（本租户 + 未软删）：{orders.Count} 条 —— {string.Join(", ", orders.Select(order => $"{order.Code}={order.Amount}/{order.Status}/by={order.UpdatedBy}"))}");
+
+    // 归档：软删 + 乐观锁自增 + 更新时间（本地时间 → 按 UTC 落库）。
+    var archived = await context.Set<Order>().SingleAsync(order => order.Code == "A-002");
+    archived.IsDeleted = true;
+    archived.Version += 1;
+    archived.UpdatedAt = DateTime.Now;
+    await context.SaveChangesAsync();
+    var archivedInDb = await context.Set<Order>().IgnoreQueryFilters().AsNoTracking().SingleAsync(order => order.Code == "A-002");
+    Console.WriteLine($"归档后：默认查询 {await context.Set<Order>().CountAsync()} 条，IgnoreQueryFilters {await context.Set<Order>().IgnoreQueryFilters().CountAsync()} 条，" +
+                      $"Version={archivedInDb.Version}，UpdatedAt.Kind={archivedInDb.UpdatedAt?.Kind}");
+
+    var trees = await context.Set<Category>().Include(category => category.Children).Where(category => category.ParentId == null).ToListAsync();
+    Console.WriteLine($"分类树：{trees.Count} 个根，子节点 {trees[0].Children.Count} 个");
 
     context.ChangeTracker.Clear();
     Console.WriteLine($"ChangeTracker.Clear 后：{context.ChangeTracker.Entries().Count()} 条被跟踪");
 
-    var first = await context.Set<Order>().SingleAsync(order => order.Code == "A-001");
-    Console.WriteLine($"Entry.State：{context.Entry(first).State}");
-
-    // SqlSugar CodeFirst 以实体类名建表（单数 Order），且 Order 是 SQL 保留字，需加引号。
-    var affected = await context.Database.ExecuteSqlRawAsync(
-        "UPDATE \"Order\" SET Amount = Amount + 1 WHERE Code = {0}", "A-001");
+    var affected = await context.Database.ExecuteSqlRawAsync("UPDATE \"orders\" SET Amount = Amount + 1 WHERE Code = {0}", "A-001");
     Console.WriteLine($"ExecuteSqlRaw 影响 {affected} 行");
 
     await using (var transaction = await context.Database.BeginTransactionAsync())
     {
-        context.Set<Order>().Add(new Order { Code = "A-003", Amount = 1m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow });
+        context.Set<Order>().Add(new Order { Id = Guid.NewGuid(), Code = "A-003", Amount = 1m, Status = OrderStatus.Draft, CustomerId = customer.Id, TenantId = context.TenantId, CreatedAt = DateTime.UtcNow });
         await context.SaveChangesAsync();
         await transaction.CommitAsync();
     }
-    Console.WriteLine($"事务提交后剩余 {await context.Set<Order>().CountAsync()} 条（应为 3）");
+    Console.WriteLine($"事务提交后剩余 {await context.Set<Order>().CountAsync()} 条（应为 2）");
 
     var deleted = await context.Set<Order>().Where(order => order.Code == "A-003").ExecuteDeleteAsync();
-    Console.WriteLine($"ExecuteDelete 删除 {deleted} 条，剩余 {await context.Set<Order>().CountAsync()} 条（应为 2）");
+    Console.WriteLine($"ExecuteDelete 删除 {deleted} 条，剩余 {await context.Set<Order>().CountAsync()} 条（应为 1）");
 }

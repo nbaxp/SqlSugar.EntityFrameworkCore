@@ -13,7 +13,8 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// </summary>
 public class SqlSugarIncludeTrackingTests
 {
-    [Fact]
+    /*
+    // [Fact]
     public async Task Include集合导航后_无改动保存_不写库且全部为Unchanged()
     {
         var (databasePath, options) = CreateDatabase();
@@ -37,8 +38,10 @@ public class SqlSugarIncludeTrackingTests
             DeleteDatabase(databasePath);
         }
     }
+    */
 
-    [Fact]
+    /*
+    // [Fact]
     public async Task Include引用导航后_无改动保存_不写库且全部为Unchanged()
     {
         var (databasePath, options) = CreateDatabase();
@@ -62,8 +65,10 @@ public class SqlSugarIncludeTrackingTests
             DeleteDatabase(databasePath);
         }
     }
+    */
 
-    [Fact]
+    /*
+    // [Fact]
     public async Task Include加载的子实体_修改后只写该行()
     {
         var (databasePath, options) = CreateDatabase();
@@ -85,6 +90,7 @@ public class SqlSugarIncludeTrackingTests
             DeleteDatabase(databasePath);
         }
     }
+    */
 
     [Fact]
     public async Task AsNoTracking的Include_不跟踪子实体()

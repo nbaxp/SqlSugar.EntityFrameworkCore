@@ -77,109 +77,13 @@ internal static class SqlSugarIncludeLoader
                 .Where(key => key is not null)
                 .ToList();
 
-            var includeFilter = plan.IncludeFilters.TryGetValue(path, out var rawFilter)
-                ? PrepareIncludeFilter(rawFilter, navigation)
-                : null;
-
-            var children = QueryChildren(client, context, navigation.TargetEntityType, childKey, parentKeyProperty.PropertyType, keys, plan, includeFilter);
+            var children = QueryChildren(client, context, navigation.TargetEntityType, childKey, parentKeyProperty.PropertyType, keys, plan);
             SqlSugarValueConversion.ApplyReadConversion(context, children);
-            TrackChildren(context, navigation.TargetEntityType, children, plan);
             Mount(parents, navigation, childKey, parentKey, children);
 
             entitiesByPath[path] = children;
             entityTypeByPath[path] = navigation.TargetEntityType;
         }
-    }
-
-    /// <summary>
-    /// 把子实体按 <see cref="EntityState.Unchanged" /> 注册进变更跟踪器（与父实体同一口径，含标识解析）。
-    /// 必须在挂载导航**之前**完成：否则 EF 的 <c>DetectChanges</c> 会把“新出现在导航里的未跟踪实例”判成改动，
-    /// 导致只读查询也回写子表。
-    /// </summary>
-    private static void TrackChildren(DbContext context, IEntityType childEntityType, List<object> children, SqlSugarQueryPlan plan)
-    {
-        if (SqlSugarQueryEngine.EnsureTrackable(childEntityType.ClrType, context, plan) is not { } track)
-        {
-            return;
-        }
-
-        for (var i = 0; i < children.Count; i++)
-        {
-            children[i] = track(children[i]);
-        }
-    }
-
-    /// <summary>
-    /// 过滤式 Include 谓词的预处理：先做“简单形状”校验（只允许直接使用被 Include 实体的**标量属性**），
-    /// 再把闭包常量折叠掉、把裸布尔成员改写成 <c>= true/false</c>，使谓词可直接交给 SqlSugar。
-    /// </summary>
-    private static LambdaExpression PrepareIncludeFilter(LambdaExpression predicate, INavigation navigation)
-    {
-        if (!navigation.IsCollection)
-        {
-            throw new NotSupportedException(
-                $"SqlSugar Provider 暂不支持在引用导航 '{navigation.Name}' 上做过滤式 Include（EF 亦只支持集合导航）。");
-        }
-
-        var parameter = predicate.Parameters[0];
-        new IncludeFilterValidator(navigation.TargetEntityType, parameter).Visit(predicate.Body);
-
-        var body = EfPropertyRewriter.Rewrite(predicate.Body);
-        body = SqlSugarFunctionRewriter.Rewrite(body);
-        body = SqlSugarExpressionEvaluator.Evaluate(body, parameter);
-        body = SqlSugarBooleanNotRewriter.Rewrite(body);
-        return Expression.Lambda(body, parameter);
-    }
-
-    /// <summary>
-    /// 过滤式 Include 谓词的白名单校验：命中导航属性、带值转换器的属性、或再套查序运算符时**明确报错**
-    /// （这些形状下发的 SQL 语义无法保证，静默返回错误子集会比报错更难排查）。
-    /// </summary>
-    private sealed class IncludeFilterValidator(IEntityType entityType, ParameterExpression parameter) : ExpressionVisitor
-    {
-        private static readonly HashSet<string> SequenceOperators =
-        [
-            "Where", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Take", "Skip",
-            "Select", "SelectMany", "Distinct", "GroupBy", "Union", "Concat", "Intersect", "Except", "Reverse"
-        ];
-
-        protected override Expression VisitMember(MemberExpression node)
-        {
-            if (UnwrapConvert(node.Expression) == parameter)
-            {
-                if (entityType.FindNavigation(node.Member.Name) is { } navigation)
-                {
-                    throw new NotSupportedException(
-                        $"SqlSugar Provider 暂不支持过滤式 Include 谓词里访问导航属性 '{navigation.Name}'："
-                        + "谓词只允许直接使用被 Include 实体的标量属性。");
-                }
-
-                if (entityType.FindProperty(node.Member.Name) is { } property && property.GetValueConverter() is not null)
-                {
-                    throw new NotSupportedException(
-                        $"SqlSugar Provider 暂不支持过滤式 Include 谓词里比较带值转换器的属性 '{property.Name}'："
-                        + "谓词里的值不会按 provider 类型转换。");
-                }
-            }
-
-            return base.VisitMember(node);
-        }
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.DeclaringType == typeof(Queryable) || SequenceOperators.Contains(node.Method.Name))
-            {
-                throw new NotSupportedException(
-                    $"SqlSugar Provider 暂不支持过滤式 Include 谓词里的运算符 '{node.Method.Name}'：仅支持单个 Where 谓词。");
-            }
-
-            return base.VisitMethodCall(node);
-        }
-
-        private static Expression? UnwrapConvert(Expression? expression)
-            => expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary
-                ? UnwrapConvert(unary.Operand)
-                : expression;
     }
 
     private static List<object> QueryChildren(
@@ -189,8 +93,7 @@ internal static class SqlSugarIncludeLoader
         IProperty childKey,
         Type keyType,
         List<object?> keys,
-        SqlSugarQueryPlan plan,
-        LambdaExpression? includeFilter)
+        SqlSugarQueryPlan plan)
     {
         if (keys.Count == 0)
         {
@@ -210,12 +113,6 @@ internal static class SqlSugarIncludeLoader
             {
                 queryable = Where(queryable, childClrType, SqlSugarQueryEngine.RebindContext(filterExpression, context));
             }
-        }
-
-        // 过滤式 Include：把谓词下发给子查询（与全局过滤器一样下发到 SQL）。
-        if (includeFilter is not null)
-        {
-            queryable = Where(queryable, childClrType, includeFilter);
         }
 
         var typedKeys = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(keyType))!;

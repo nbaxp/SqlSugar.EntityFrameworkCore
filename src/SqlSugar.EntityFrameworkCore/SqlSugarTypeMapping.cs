@@ -9,7 +9,7 @@ namespace SqlSugar.EntityFrameworkCore;
 /// SqlSugar Provider 使用的最小类型映射：只承载 CLR 类型信息，
 /// 真正的关系型类型（列类型）由 SqlSugar 决定。
 /// </summary>
-internal sealed class SqlSugarTypeMapping : CoreTypeMapping
+public sealed class SqlSugarTypeMapping : CoreTypeMapping
 {
     public SqlSugarTypeMapping(Type clrType)
         : base(new CoreTypeMappingParameters(clrType))

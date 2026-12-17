@@ -3,7 +3,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
-using SqlSugar;
+using SugarDbType = SqlSugar.DbType;
 
 namespace SqlSugar.EntityFrameworkCore;
 
@@ -17,12 +17,12 @@ public static class SqlSugarDbContextOptionsBuilderExtensions
     /// </summary>
     /// <param name="optionsBuilder">EF Core 选项构建器。</param>
     /// <param name="connectionString">连接字符串。</param>
-    /// <param name="dbType">数据库类型。</param>
+    /// <param name="dbType">SqlSugar 数据库类型。</param>
     /// <param name="isAutoCloseConnection">是否自动开关连接（默认开启）。</param>
     public static DbContextOptionsBuilder UseSqlSugar(
         this DbContextOptionsBuilder optionsBuilder,
         string connectionString,
-        DbType dbType = DbType.Sqlite,
+        SugarDbType dbType = SugarDbType.Sqlite,
         bool isAutoCloseConnection = true)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
@@ -41,7 +41,7 @@ public static class SqlSugarDbContextOptionsBuilderExtensions
     public static DbContextOptionsBuilder<TContext> UseSqlSugar<TContext>(
         this DbContextOptionsBuilder<TContext> optionsBuilder,
         string connectionString,
-        DbType dbType = DbType.Sqlite,
+        SugarDbType dbType = SugarDbType.Sqlite,
         bool isAutoCloseConnection = true)
         where TContext : DbContext
     {
@@ -56,7 +56,7 @@ public static class SqlSugarDbContextOptionsBuilderExtensions
     public static DbContextOptionsBuilder UseSqlSugar(
         this DbContextOptionsBuilder optionsBuilder,
         DbConnection connection,
-        DbType dbType = DbType.Sqlite)
+        SugarDbType dbType = SugarDbType.Sqlite)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         ArgumentNullException.ThrowIfNull(connection);
@@ -72,7 +72,7 @@ public static class SqlSugarDbContextOptionsBuilderExtensions
     public static DbContextOptionsBuilder<TContext> UseSqlSugar<TContext>(
         this DbContextOptionsBuilder<TContext> optionsBuilder,
         DbConnection connection,
-        DbType dbType = DbType.Sqlite)
+        SugarDbType dbType = SugarDbType.Sqlite)
         where TContext : DbContext
     {
         UseSqlSugar((DbContextOptionsBuilder)optionsBuilder, connection, dbType);
