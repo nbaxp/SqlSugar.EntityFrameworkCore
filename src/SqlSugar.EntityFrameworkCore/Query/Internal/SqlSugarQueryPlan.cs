@@ -46,6 +46,9 @@ internal sealed class SqlSugarQueryPlan
     /// <summary>Include / ThenInclude 的导航路径（前缀在前）。</summary>
     public List<string> IncludePaths { get; } = [];
 
+    /// <summary>过滤式 Include 的谓词（键为导航路径，如 <c>Posts</c> / <c>Posts.Comments</c>）。</summary>
+    public Dictionary<string, LambdaExpression> IncludeFilters { get; } = new(StringComparer.Ordinal);
+
     /// <summary>需要客户端求值时：可翻译部分的源子树。</summary>
     public Expression? ClientSideSource { get; set; }
 

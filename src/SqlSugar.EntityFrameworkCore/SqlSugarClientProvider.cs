@@ -15,12 +15,22 @@ public sealed class SqlSugarClientProvider : IDisposable
 {
     private readonly ICurrentDbContext _currentDbContext;
     private SqlSugarClient? _client;
+    private SqlSugarOptionsExtension? _optionsExtension;
+    private SqlSugarModelMapping? _mapping;
     private bool _usesExternalConnection;
 
     public SqlSugarClientProvider(ICurrentDbContext currentDbContext) => _currentDbContext = currentDbContext;
 
     /// <summary>当前作用域的 SqlSugar 客户端。</summary>
     public SqlSugarClient Client => _client ??= CreateClient();
+
+    /// <summary>EF 模型 → SqlSugar 的映射（表名/列名/列默认值等）；建库建表与建表脚本复用同一份。</summary>
+    internal SqlSugarModelMapping Mapping
+        => _mapping ??= SqlSugarModelMapping.Create(_currentDbContext.Context.Model, OptionsExtension.DbType);
+
+    private SqlSugarOptionsExtension OptionsExtension
+        => _optionsExtension ??= _currentDbContext.Context.GetService<IDbContextOptions>().FindExtension<SqlSugarOptionsExtension>()
+                                 ?? throw new InvalidOperationException("DbContext 尚未配置 SqlSugar Provider，请先调用 UseSqlSugar(connectionString)。");
 
     /// <inheritdoc />
     public void Dispose()
@@ -57,12 +67,11 @@ public sealed class SqlSugarClientProvider : IDisposable
     private SqlSugarClient CreateClient()
     {
         var options = _currentDbContext.Context.GetService<IDbContextOptions>();
-        var extension = options.FindExtension<SqlSugarOptionsExtension>()
-                        ?? throw new InvalidOperationException("DbContext 尚未配置 SqlSugar Provider，请先调用 UseSqlSugar(connectionString)。");
+        var extension = OptionsExtension;
 
         // 把 EF Core 模型的表名/列名映射应用到 SqlSugar
         var externalServices = new ConfigureExternalServices();
-        SqlSugarModelMapping.Create(_currentDbContext.Context.Model, extension.DbType).Apply(externalServices);
+        Mapping.Apply(externalServices);
 
         var client = new SqlSugarClient(new ConnectionConfig
         {

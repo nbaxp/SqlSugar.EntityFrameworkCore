@@ -255,6 +255,39 @@ public class SqlSugarValueConversionTests
         }
     }
 
+    [Fact]
+    public async Task 更新非枚举转换列_落库为转换后的值()
+    {
+        var (databasePath, options) = CreateTaggedDatabase();
+        try
+        {
+            int id;
+            await using (var context = new TaggedDbContext(options))
+            {
+                var record = new TaggedRecord { Tag = "alpha" };
+                context.Records.Add(record);
+                await context.SaveChangesAsync();
+                id = record.Id;
+            }
+
+            Assert.Equal("v:alpha", QueryScalar(databasePath, "SELECT Tag FROM tagged_records LIMIT 1"));
+
+            await using (var context = new TaggedDbContext(options))
+            {
+                var record = await context.Records.SingleAsync(item => item.Id == id);
+                record.Tag = "beta";
+                Assert.Equal(1, await context.SaveChangesAsync());
+            }
+
+            // 更新路径必须与插入路径一样经转换器（否则落库的是模型值 "beta"）。
+            Assert.Equal("v:beta", QueryScalar(databasePath, "SELECT Tag FROM tagged_records LIMIT 1"));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
     private static (string DatabasePath, DbContextOptions<ConversionDbContext> Options) CreateDatabase()
     {
         SqliteConnection.ClearAllPools();
@@ -264,6 +297,20 @@ public class SqlSugarValueConversionTests
             .Options;
 
         using var context = new ConversionDbContext(options);
+        context.Database.EnsureCreated();
+
+        return (databasePath, options);
+    }
+
+    private static (string DatabasePath, DbContextOptions<TaggedDbContext> Options) CreateTaggedDatabase()
+    {
+        SqliteConnection.ClearAllPools();
+        var databasePath = Path.Combine(Path.GetTempPath(), $"wta-sugar-conv-tagged-{Guid.NewGuid():N}.db");
+        var options = new DbContextOptionsBuilder<TaggedDbContext>()
+            .UseSqlSugar($"Data Source={databasePath}")
+            .Options;
+
+        using var context = new TaggedDbContext(options);
         context.Database.EnsureCreated();
 
         return (databasePath, options);
@@ -285,4 +332,26 @@ public class SqlSugarValueConversionTests
         SqliteConnection.ClearAllPools();
         File.Delete(databasePath);
     }
+}
+
+/// <summary>D3 用实体：只含一个**确定性**值转换列（不依赖机器时区）。</summary>
+[System.ComponentModel.DataAnnotations.Schema.Table("tagged_records")]
+public class TaggedRecord
+{
+    public int Id { get; set; }
+
+    /// <summary>模型值 → provider 值：写入时加 <c>v:</c> 前缀。</summary>
+    public string Tag { get; set; } = string.Empty;
+}
+
+/// <summary>D3 用上下文：<see cref="TaggedRecord.Tag" /> 配置 <c>HasConversion</c>（加/去前缀）。</summary>
+public sealed class TaggedDbContext(DbContextOptions<TaggedDbContext> options) : DbContext(options)
+{
+    public DbSet<TaggedRecord> Records => Set<TaggedRecord>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+        => modelBuilder.Entity<TaggedRecord>(builder =>
+            builder.Property(record => record.Tag).HasConversion(
+                value => "v:" + value,
+                value => value.Substring(2)));
 }

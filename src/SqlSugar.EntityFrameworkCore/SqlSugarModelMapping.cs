@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Globalization;
 using System.Reflection;
 
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,7 @@ internal sealed class SqlSugarModelMapping
     private readonly Dictionary<string, bool> _nullables = [];
     private readonly Dictionary<string, int> _lengths = [];
     private readonly Dictionary<string, string> _columnTypes = [];
+    private readonly Dictionary<Type, Dictionary<string, string>> _columnDefaults = [];
     private global::SqlSugar.DbType _dbType = global::SqlSugar.DbType.Sqlite;
     private readonly HashSet<string> _navigations = [];
 
@@ -137,6 +139,19 @@ internal sealed class SqlSugarModelMapping
                 {
                     mapping.AddColumnFacet(mapping._lengths, entityType, tableName, property.Name, maxLength);
                 }
+
+                // 列默认值（HasDefaultValue / HasDefaultValueSql）：SqlSugar 的 DDL 模板**不渲染** DefaultValue
+                // （实测 SQLite 整段丢失），故由 Provider 在建表 / 建脚本时自行注入。
+                if (ResolveDefaultValue(property, mapping._dbType) is { } defaultValue)
+                {
+                    if (!mapping._columnDefaults.TryGetValue(entityType.ClrType, out var defaults))
+                    {
+                        defaults = new Dictionary<string, string>(StringComparer.Ordinal);
+                        mapping._columnDefaults[entityType.ClrType] = defaults;
+                    }
+
+                    defaults[property.Name] = defaultValue;
+                }
             }
         }
 
@@ -196,6 +211,12 @@ internal sealed class SqlSugarModelMapping
             }
         };
     }
+
+    /// <summary>取该实体的列默认值（属性名 → 已格式化的 SQL 字面量）；无默认值时返回空。</summary>
+    public IReadOnlyDictionary<string, string> GetColumnDefaults(Type clrType)
+        => _columnDefaults.TryGetValue(clrType, out var defaults) ? defaults : EmptyColumnDefaults;
+
+    private static readonly Dictionary<string, string> EmptyColumnDefaults = [];
 
     private void AddKey(HashSet<string> target, IReadOnlyEntityType entityType, string tableName, string propertyName)
     {
@@ -312,6 +333,41 @@ internal sealed class SqlSugarModelMapping
         }
         return null;
     }
+
+    /// <summary>
+    /// 列的数据库默认值：<c>HasDefaultValueSql</c> 原样使用（它本身就是 SQL 片段），
+    /// <c>HasDefaultValue</c> 按 CLR 值格式化为 SQL 字面量。
+    /// </summary>
+    private static string? ResolveDefaultValue(IReadOnlyProperty property, global::SqlSugar.DbType dbType)
+    {
+        // 必须读注解：EF 10 的 `GetDefaultValue()` 在没有注解时也会返回属性的 Sentinel（如 0），不能用来判断“有没有默认值”。
+        if (property.FindAnnotation(RelationalAnnotationNames.DefaultValueSql)?.Value is string defaultSql
+            && defaultSql.Length > 0)
+        {
+            return defaultSql;
+        }
+
+        return property.FindAnnotation(RelationalAnnotationNames.DefaultValue)?.Value is { } value
+            ? ToSqlLiteral(value, dbType)
+            : null;
+    }
+
+    private static string ToSqlLiteral(object value, global::SqlSugar.DbType dbType) => value switch
+    {
+        string text => $"'{text.Replace("'", "''")}'",
+        char character => $"'{character}'",
+        // PostgreSQL 没有整型布尔字面量（`DEFAULT 1` 会报 42804 类型不符）；其余库用 1/0。
+        bool flag => dbType is global::SqlSugar.DbType.PostgreSQL
+            ? flag ? "true" : "false"
+            : flag ? "1" : "0",
+        DateTime dateTime => $"'{dateTime:yyyy-MM-dd HH:mm:ss}'",
+        DateTimeOffset offset => $"'{offset:yyyy-MM-dd HH:mm:ss}'",
+        Guid guid => $"'{guid}'",
+        Enum enumeration => Convert.ToInt64(enumeration, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => throw new NotSupportedException(
+            $"SqlSugar Provider 暂不支持该 CLR 类型的默认值字面量：{value.GetType().Name}（请改用 HasDefaultValueSql）。"),
+    };
 
     private static int? FindIntAnnotation(IReadOnlyProperty property, string[] names)
     {

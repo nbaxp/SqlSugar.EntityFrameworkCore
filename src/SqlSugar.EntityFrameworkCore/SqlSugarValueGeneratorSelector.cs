@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.ValueGeneration;
@@ -27,6 +28,16 @@ internal sealed class SqlSugarValueGeneratorSelector : ValueGeneratorSelector
     /// <inheritdoc />
     protected override ValueGenerator? FindForType(IProperty property, ITypeBase typeBase, Type clrType)
     {
+        // 列有数据库默认值（HasDefaultValue / HasDefaultValueSql）：必须给**临时值**，
+        // 让 EF 把该属性标成“由数据库生成”。否则下面的客户端递增生成器会塞进一个真实值，
+        // 插入就写的是假值、数据库默认值永远用不上。
+        if (property.ValueGenerated != ValueGenerated.Never && HasDatabaseDefault(property))
+        {
+            return IsNumeric(clrType)
+                ? _temporaryNumberFactory.Create(property, typeBase)
+                : (ValueGenerator)Activator.CreateInstance(typeof(TemporaryDefaultValueGenerator<>).MakeGenericType(clrType))!;
+        }
+
         if (property.ValueGenerated != ValueGenerated.Never && IsNumeric(clrType))
         {
             return IsSingleColumnKey(property, typeBase)
@@ -36,6 +47,11 @@ internal sealed class SqlSugarValueGeneratorSelector : ValueGeneratorSelector
 
         return base.FindForType(property, typeBase, clrType);
     }
+
+    /// <summary>该列是否声明了数据库默认值（必须读注解：<c>GetDefaultValue()</c> 在无注解时返回 Sentinel）。</summary>
+    private static bool HasDatabaseDefault(IProperty property)
+        => property.FindAnnotation(RelationalAnnotationNames.DefaultValueSql) is not null
+           || property.FindAnnotation(RelationalAnnotationNames.DefaultValue) is not null;
 
     private static bool IsSingleColumnKey(IProperty property, ITypeBase typeBase)
         => typeBase is IEntityType entityType
@@ -51,6 +67,17 @@ internal sealed class SqlSugarValueGeneratorSelector : ValueGeneratorSelector
         => clrType == typeof(int) || clrType == typeof(long) || clrType == typeof(short) || clrType == typeof(byte)
            || clrType == typeof(sbyte) || clrType == typeof(uint) || clrType == typeof(ulong) || clrType == typeof(ushort)
            || clrType == typeof(decimal) || clrType == typeof(float) || clrType == typeof(double);
+
+    /// <summary>
+    /// 任意 CLR 类型的临时值生成器：值本身没有意义（真实值由数据库默认值产生），
+    /// 只用于让 EF 把该属性标记为临时值，从而使写入路径省略该列、插入后回读真实值。
+    /// </summary>
+    private sealed class TemporaryDefaultValueGenerator<T> : ValueGenerator<T>
+    {
+        public override bool GeneratesTemporaryValues => true;
+
+        public override T Next(EntityEntry entry) => default!;
+    }
 
     /// <summary>客户端递增的数值生成器（非临时值）。</summary>
     private sealed class ClientSideSequenceValueGenerator<T> : ValueGenerator<T>

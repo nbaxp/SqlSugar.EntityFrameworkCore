@@ -120,6 +120,7 @@ internal sealed class SqlSugarDatabaseCreator : IDatabaseCreator
             // 其它库：建表后 ALTER 补 FK（父表已存在，不依赖建表顺序）
             client.CodeFirst.InitTables(entityTypes);
             ApplyForeignKeysByAlter(client);
+            ApplyColumnDefaultsByAlter(client);
         }
         else
         {
@@ -197,6 +198,55 @@ internal sealed class SqlSugarDatabaseCreator : IDatabaseCreator
         }
     }
 
+    /// <summary>
+    /// 把“属性名 → 默认值字面量”换成“**物理列名** → 字面量”（建表 DDL 里可靠的只有物理列名）。
+    /// </summary>
+    internal Dictionary<string, string> ResolveColumnDefaults(SqlSugarClient client, Type clrType)
+    {
+        var propertyDefaults = _clientProvider.Mapping.GetColumnDefaults(clrType);
+        if (propertyDefaults.Count == 0)
+        {
+            return [];
+        }
+
+        var columnNames = client.EntityMaintenance.GetEntityInfo(clrType).Columns
+            .ToDictionary(column => column.PropertyName, column => column.DbColumnName);
+        return propertyDefaults.ToDictionary(
+            pair => columnNames.TryGetValue(pair.Key, out var name) ? name : pair.Key,
+            pair => pair.Value,
+            StringComparer.Ordinal);
+    }
+
+    /// <summary>非 SQLite：建表后逐列补 SQL 默认值（SqlSugar 建表 DDL 不写 DEFAULT；SQLite 走建表内联）。</summary>
+    private void ApplyColumnDefaultsByAlter(SqlSugarClient client)
+    {
+        var dbType = client.CurrentConnectionConfig.DbType;
+        var sqlBuilder = ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+        foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
+        {
+            var defaults = _clientProvider.Mapping.GetColumnDefaults(entityType.ClrType);
+            if (defaults.Count == 0)
+            {
+                continue;
+            }
+
+            var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
+            if (!client.DbMaintenance.IsAnyTable(tableName, false))
+            {
+                continue;
+            }
+
+            var columnNames = client.EntityMaintenance.GetEntityInfo(entityType.ClrType).Columns
+                .ToDictionary(column => column.PropertyName, column => column.DbColumnName);
+            foreach (var (propertyName, literal) in defaults)
+            {
+                var columnName = columnNames.TryGetValue(propertyName, out var name) ? name : propertyName;
+                client.Ado.ExecuteCommand(SqlSugarDialect.AddColumnDefaultSql(
+                    dbType, sqlBuilder.GetTranslationTableName(tableName), sqlBuilder.GetTranslationColumnName(columnName), literal));
+            }
+        }
+    }
+
     /// <summary>SQLite：不支持 ALTER ADD CONSTRAINT → 逐表生成“带 FK 的完整 CREATE TABLE”后执行（已存在的表不动）。</summary>
     private void CreateTablesWithInlineForeignKeys(SqlSugarClient client)
     {
@@ -214,7 +264,8 @@ internal sealed class SqlSugarDatabaseCreator : IDatabaseCreator
             }
 
             var clauses = BuildForeignKeyClauses(client, entityType, tableName);
-            var sql = SqlSugarDialect.BuildSqliteCreateTableSql(client, entityType.ClrType, clauses);
+            var sql = SqlSugarDialect.BuildSqliteCreateTableSql(
+                client, entityType.ClrType, clauses, ResolveColumnDefaults(client, entityType.ClrType));
             client.Ado.ExecuteCommand(sql);
         }
     }
@@ -222,7 +273,7 @@ internal sealed class SqlSugarDatabaseCreator : IDatabaseCreator
     /// <summary>
     /// 按 EF 模型生成 FOREIGN KEY 子句；**不支持即显式报错**（影子外键 / Schema / SetNull 列不可空 / 未知 DeleteBehavior），不静默跳过。
     /// </summary>
-    private List<string> BuildForeignKeyClauses(SqlSugarClient client, IReadOnlyEntityType entityType, string tableName)
+    internal List<string> BuildForeignKeyClauses(SqlSugarClient client, IReadOnlyEntityType entityType, string tableName)
     {
         if (!string.IsNullOrEmpty(entityType.GetSchema()))
         {

@@ -1,4 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 using SqlSugar;
 using SqlSugar.EntityFrameworkCore;
@@ -12,27 +16,83 @@ var dbType = Enum.TryParse<DbType>(Environment.GetEnvironmentVariable("SAMPLE_DB
 var connectionString = Environment.GetEnvironmentVariable("SAMPLE_CONNECTION")
     ?? $"Data Source={Path.Combine(Path.GetTempPath(), "sqlsugar-sample.db")}";
 
-var options = new DbContextOptionsBuilder<SampleDbContext>()
-    .UseSqlSugar(connectionString, dbType)
-    .Options;
-
-using var context = new SampleDbContext(options);
-context.Database.EnsureDeleted();
-context.Database.EnsureCreated();
-
-context.Orders.AddRange(
-    new Order { Code = "A-001", Amount = 99.5m, CreatedAt = DateTime.UtcNow },
-    new Order { Code = "A-002", Amount = 199m, CreatedAt = DateTime.UtcNow });
-context.SaveChanges();
-
-var orders = context.Orders.OrderBy(order => order.Code).ToList();
-Console.WriteLine($"查到 {orders.Count} 条：{string.Join(", ", orders.Select(order => $"{order.Code}={order.Amount}"))}");
-
-using (var transaction = context.Database.BeginTransaction())
+// ① 注册配置：对齐宿主 Extensions.AddDbContext —— DI 注册、开发态选项、按 Order 排序的拦截器链。
+var services = new ServiceCollection();
+services.AddScoped<SampleAuditInterceptor>();
+services.AddDbContext<SampleDbContext>((serviceProvider, optionsBuilder) =>
 {
-    context.Orders.Add(new Order { Code = "A-003", Amount = 1m, CreatedAt = DateTime.UtcNow });
-    context.SaveChanges();
-    transaction.Rollback();
+    optionsBuilder
+        .UseSqlSugar(connectionString, dbType)
+        .EnableSensitiveDataLogging()
+        .EnableDetailedErrors();
+
+    var interceptors = serviceProvider
+        .GetServices<SampleAuditInterceptor>()
+        .OrderBy(interceptor => interceptor.Order)
+        .Cast<IInterceptor>()
+        .ToArray();
+    optionsBuilder.AddInterceptors(interceptors);
+});
+
+await using var provider = services.BuildServiceProvider();
+
+// ② 启动建库：对齐宿主 DataSeedHostedService —— scope 解析上下文，走 IRelationalDatabaseCreator 建库建表。
+await using (var scope = provider.CreateAsyncScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
+    // 演示可重复运行：先删库再走 creator 建库链路（否则第二次运行会撞唯一约束）。
+    await context.Database.EnsureDeletedAsync();
+    var creator = context.GetService<IRelationalDatabaseCreator>();
+    Console.WriteLine($"关系型：{context.Database.IsRelational()}，连接串：{context.Database.GetConnectionString()}");
+
+    if (!await creator.ExistsAsync())
+    {
+        await creator.CreateAsync();
+    }
+    await creator.CreateTablesAsync();
+    Console.WriteLine("建库建表完成");
 }
 
-Console.WriteLine($"回滚后剩余 {context.Orders.Count()} 条（应为 2）");
+// ③ 运行期：CRUD、AsNoTracking/Include、审计拦截器、ChangeTracker.Clear、ExecuteSqlRaw、显式事务、ExecuteDelete。
+await using (var scope = provider.CreateAsyncScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
+
+    var customer = new Customer { Name = "示例客户" };
+    context.Set<Customer>().Add(customer);
+    await context.SaveChangesAsync();
+
+    context.Set<Order>().AddRange(
+        new Order { Code = "A-001", Amount = 99.5m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow },
+        new Order { Code = "A-002", Amount = 199m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow });
+    await context.SaveChangesAsync();
+
+    var orders = await context.Set<Order>()
+        .AsNoTracking()
+        .Include(order => order.Customer)
+        .OrderBy(order => order.Code)
+        .ToListAsync();
+    Console.WriteLine($"查到 {orders.Count} 条：{string.Join(", ", orders.Select(order => $"{order.Code}={order.Amount}/{order.Customer.Name}/by={order.UpdatedBy}"))}");
+
+    context.ChangeTracker.Clear();
+    Console.WriteLine($"ChangeTracker.Clear 后：{context.ChangeTracker.Entries().Count()} 条被跟踪");
+
+    var first = await context.Set<Order>().SingleAsync(order => order.Code == "A-001");
+    Console.WriteLine($"Entry.State：{context.Entry(first).State}");
+
+    // SqlSugar CodeFirst 以实体类名建表（单数 Order），且 Order 是 SQL 保留字，需加引号。
+    var affected = await context.Database.ExecuteSqlRawAsync(
+        "UPDATE \"Order\" SET Amount = Amount + 1 WHERE Code = {0}", "A-001");
+    Console.WriteLine($"ExecuteSqlRaw 影响 {affected} 行");
+
+    await using (var transaction = await context.Database.BeginTransactionAsync())
+    {
+        context.Set<Order>().Add(new Order { Code = "A-003", Amount = 1m, CustomerId = customer.Id, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+    Console.WriteLine($"事务提交后剩余 {await context.Set<Order>().CountAsync()} 条（应为 3）");
+
+    var deleted = await context.Set<Order>().Where(order => order.Code == "A-003").ExecuteDeleteAsync();
+    Console.WriteLine($"ExecuteDelete 删除 {deleted} 条，剩余 {await context.Set<Order>().CountAsync()} 条（应为 2）");
+}

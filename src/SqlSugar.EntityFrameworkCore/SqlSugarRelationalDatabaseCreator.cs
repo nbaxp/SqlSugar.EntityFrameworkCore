@@ -139,14 +139,33 @@ internal sealed class SqlSugarRelationalDatabaseCreator : IRelationalDatabaseCre
     public string GenerateCreateScript()
     {
         var client = _clientProvider.Client;
+        // SQLite 不支持 ALTER TABLE ADD CONSTRAINT → 外键必须内联进 CREATE TABLE；
+        // 其余库与 EnsureCreated 一致：建表后 ALTER TABLE ... ADD CONSTRAINT（父表先建好，不依赖建表顺序）。
+        var isSqlite = client.CurrentConnectionConfig.DbType == global::SqlSugar.DbType.Sqlite;
+        var sqlBuilder = ((global::SqlSugar.DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
         var script = new StringBuilder();
 
-        foreach (var entityType in GetEntityTypes())
+        foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
         {
-            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(client, entityType, []) + ";");
+            var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
+            var clauses = isSqlite ? _databaseCreator.BuildForeignKeyClauses(client, entityType, tableName) : [];
+            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(
+                client, entityType.ClrType, clauses, _databaseCreator.ResolveColumnDefaults(client, entityType.ClrType)) + ";");
         }
 
-        // SqlSugar CodeFirst 不建索引：与 EnsureCreated 一致地补出索引 DDL。
+        if (!isSqlite)
+        {
+            foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
+            {
+                var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
+                foreach (var clause in _databaseCreator.BuildForeignKeyClauses(client, entityType, tableName))
+                {
+                    script.AppendLine($"ALTER TABLE {sqlBuilder.GetTranslationTableName(tableName)} ADD {clause};");
+                }
+            }
+        }
+
+        // SqlSugar CodeFirst 不建索引：与 EnsureCreated 一致地补出索引 DDL（标识符经 SqlBuilder 翻译）。
         foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
         {
             var indexes = entityType.GetIndexes().ToList();
@@ -179,8 +198,11 @@ internal sealed class SqlSugarRelationalDatabaseCreator : IRelationalDatabaseCre
 
                 var indexName = index.FindAnnotation(IndexNameAnnotation)?.Value as string
                                 ?? $"IX_{tableName}_{string.Join('_', columns)}";
-                var columnSql = string.Join(", ", columns);
-                script.AppendLine($"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {indexName} ON {tableName} ({columnSql});");
+                indexName = SqlSugarDialect.LimitIdentifier(indexName);
+                script.AppendLine(
+                    $"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {sqlBuilder.GetTranslationColumnName(indexName)}"
+                    + $" ON {sqlBuilder.GetTranslationTableName(tableName)}"
+                    + $" ({string.Join(", ", columns.Select(sqlBuilder.GetTranslationColumnName))});");
             }
         }
 
