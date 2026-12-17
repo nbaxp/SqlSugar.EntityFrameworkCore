@@ -215,11 +215,10 @@ public class SqlSugarValueConversionTests
                 await context.SaveChangesAsync();
             }
 
-            // 写入侧：落库的是 UTC 时间（本地 08:00 若未转换，将存成 08:00:00）
+            // 写入侧：落库的必须是本地时间的 UTC 等价（断言正确值，不依赖运行机器时区）
             var raw = QueryScalar(databasePath, "SELECT CreatedAt FROM converted_orders LIMIT 1");
             Assert.NotNull(raw);
-            Assert.Contains(expectedUtc.ToString("yyyy-MM-dd"), raw);
-            Assert.DoesNotContain("08:00:00", raw);
+            Assert.Equal(expectedUtc.ToString("yyyy-MM-dd HH:mm:ss"), raw);
 
             // 读取侧：Kind 为 Utc，且等于 UTC 瞬间
             await using (var context = new ConversionDbContext(options))

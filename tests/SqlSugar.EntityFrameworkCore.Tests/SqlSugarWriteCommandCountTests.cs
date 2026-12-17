@@ -13,8 +13,8 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// 已消除的：
 /// - 枚举转换列（模型全枚举转字符串时 <c>TableEnumIsString</c> 让 SqlSugar 直接写字符串）。
 /// - 已是 UTC 的 DateTime 转换列（转换后与原值相同 → 不补写）。
-/// 残留的（仍为 2 条）：
-/// - **本地时间（Kind=Local）的 DateTime**：SqlSugar 无对应开关，必须插入后再补一条 UPDATE 写 UTC。
+/// 残留的（时区偏移非零时为 2 条）：
+/// - **本地时间（Kind=Local）的 DateTime**：SqlSugar 无对应开关，必须插入后再补一条 UPDATE 写 UTC；系统时区为 UTC 时转换后值不变，不补写（1 条）。
 /// - **空 Guid 主键**：SqlSugar 会把 Guid.Empty 改写成随机 Guid，必须插入后再修正回 Guid.Empty。
 /// </remarks>
 public class SqlSugarWriteCommandCountTests
@@ -24,8 +24,13 @@ public class SqlSugarWriteCommandCountTests
         => Assert.Equal(1, await CountConversionInsert(localDateTime: false));
 
     [Fact]
-    public async Task 插入_本地时间的DateTime_两条命令()
-        => Assert.Equal(2, await CountConversionInsert(localDateTime: true));
+    public async Task 插入_本地时间的DateTime_转换后变化才补写()
+    {
+        // 系统时区为 UTC 时，Kind=Local 的时间不带偏移，转换后值不变 → 不补写；
+        // 偏移非零时需补一条 UPDATE 写 UTC。
+        var expected = TimeZoneInfo.Local.BaseUtcOffset == TimeSpan.Zero ? 1 : 2;
+        Assert.Equal(expected, await CountConversionInsert(localDateTime: true));
+    }
 
     [Fact]
     public async Task 插入_空Guid主键_两条命令()
