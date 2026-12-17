@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=https://lefthook.dev/schema.json
+#
+# Git hooks（Lefthook）
+# 安装：仓库根目录 npm install；或 npx lefthook install
+# 绕过：LEFTHOOK=0 git commit ...
+#
+# Windows 下 run 以 `sh -c "..."` 执行，脚本内不要出现双引号（统一用单引号或不加引号）。
+
+min_version: '2.2.4'
+
+pre-commit:
+  # 显式串行：priority 仅在非并行模式下才有分组执行语义
+  parallel: false
+  commands:
+    # 暂存区不得包含 .temp_ 临时产物
+    temp-files:
+      priority: 1
+      glob: '*.temp_*'
+      run: |
+        echo '提交被拒绝：暂存清单包含 .temp_ 临时产物，请先删除：'
+        printf '  %s\n' {staged_files}
+        exit 1
+
+    # C# 格式化（只处理暂存文件，修复后重新暂存）
+    dotnet-format:
+      priority: 2
+      glob: '*.cs'
+      run: dotnet format SqlSugar.EntityFrameworkCore.slnx --no-restore --include {staged_files}
+      stage_fixed: true
+      fail_text: '提交被拒绝：dotnet format 失败'
+
+    # Markdown 排版（仓库自有文档；node_modules / bin / obj 不参与）
+    md-prettier:
+      priority: 4
+      glob: '{README.md,*.md,docs/*.md,src/**/*.md,tests/**/*.md}'
+      run: |
+        if [ ! -x node_modules/.bin/prettier ]; then
+          echo '提交被拒绝：未找到 Prettier，请先在仓库根目录执行 npm install'
+          exit 1
+        fi
+        node_modules/.bin/prettier --write -- {staged_files}
+      stage_fixed: true
+      fail_text: '提交被拒绝：prettier 格式化失败'
+
+    # 编译 + 全量测试（.cs/.csproj/.props/.targets/.slnx 变更时触发，含删除）
+    verify:
+      priority: 5
+      timeout: '20m'
+      only:
+        - run: 'git diff --cached --name-only --diff-filter=ACMRD | grep -qE "\.(cs|csproj|props|targets|slnx)$"'
+      run: |
+        set -e
+        dotnet build SqlSugar.EntityFrameworkCore.slnx --no-restore --nologo
+        dotnet test --no-build --no-restore --nologo
+      fail_text: '提交被拒绝：build/test 未通过（要求 0 错误、0 警告）'
+
+commit-msg:
+  commands:
+    vague-message:
+      run: |
+        if head -n 1 {1} | grep -Eq '^(update|fix|Update|Fix)( |$)'; then
+          echo '提交被拒绝：提交信息过于空泛，请一句话说清改了什么/为什么改'
+          exit 1
+        fi

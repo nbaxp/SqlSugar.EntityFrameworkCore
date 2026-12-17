@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>SqlSugar.EntityFrameworkCore</RootNamespace>
+    <AssemblyName>SqlSugar.EntityFrameworkCore</AssemblyName>
+    <PackageId>SqlSugar.EntityFrameworkCore</PackageId>
+    <Authors>nbaxp</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>基于 SqlSugar 的 EF Core Provider：UseSqlSugar() 接管 LINQ 查询执行与 SaveChanges。</Description>
+    <RepositoryUrl>https://github.com/nbaxp/SqlSugar.EntityFrameworkCore</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- 本库只声明真正使用的包；不把 SqlSugarCore 的传递依赖（如 Microsoft.Data.Sqlite）提升为顶层依赖并钉版本。 -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <!-- 本库接管 EF Core 的 IQueryCompiler（内部 API），需抑制 EF1001。 -->
+    <NoWarn>$(NoWarn);EF1001</NoWarn>
+  </PropertyGroup>
+
+  <!-- 包版本统一由仓库根的 Directory.Packages.props（中央包管理）提供。 -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="SqlSugarCore" />
+    <!-- 版本由 git tag（v*）推导，本地无 tag 时为 0.1.0-alpha.0.N。 -->
+    <PackageReference Include="MinVer" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SqlSugar.EntityFrameworkCore.Tests" />
+    <InternalsVisibleTo Include="SqlSugar.EntityFrameworkCore.SpecificationTests" />
+  </ItemGroup>
+
+</Project>

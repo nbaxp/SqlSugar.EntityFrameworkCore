@@ -1,0 +1,23 @@
+# 构建产物
+bin/
+obj/
+TestResults/
+
+# npm（仅用于 Lefthook 钩子）
+node_modules/
+
+# 打包输出
+artifacts/
+*.nupkg
+*.snupkg
+
+# IDE
+.vs/
+*.user
+*.suo
+*.DotSettings.user
+
+# 本地数据库文件（测试默认用系统临时目录，这里兜底）
+*.db
+*.db-shm
+*.db-wal

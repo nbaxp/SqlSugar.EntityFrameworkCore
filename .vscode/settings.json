@@ -1,0 +1,11 @@
+{
+  "dotnet.defaultSolution": "./SqlSugar.EntityFrameworkCore.slnx",
+  "files.associations": {
+    "*.slnx": "xml",
+    "*.*proj": "xml",
+    "*.props": "xml",
+    "*.targets": "xml"
+  },
+  "files.trimTrailingWhitespace": true,
+  "git.ignoreLimitWarning": true
+}

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPublishable>false</IsPublishable>
+    <IsPackable>false</IsPackable>
+    <!-- 测试工程（例外）：不跟随仓库的“警告即错误”。运行链随 global.json 统一为 MTP（xunit v3）。 -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- 本测试项目直接调用 EF Core 查询 API，不涉及取消语义，关闭 xUnit1051 提示。 -->
+    <NoWarn>$(NoWarn);EF1001;xUnit1051</NoWarn>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <!--
+    运行链统一为 MTP（global.json: test.runner=Microsoft.Testing.Platform），故改用 xunit v3。
+    （官方 Specification Tests 基座仍基于 xunit 2.x，见 SqlSugar.EntityFrameworkCore.SpecificationTests，无法随迁。）
+    包版本由 Directory.Packages.props 中央管理。
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <!-- 与 EF 官方 SQLite Provider 做**行为对照**（结果一致性验收）；README 已把 EFCore.Sqlite 定为行为基准。 -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SqlSugar.EntityFrameworkCore\SqlSugar.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+
+</Project>

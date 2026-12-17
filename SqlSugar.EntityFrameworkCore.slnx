@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="Nuget.config" />
+    <File Path="README.md" />
+    <File Path="SqlSugar.EntityFrameworkCore.slnx" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/SqlSugar.EntityFrameworkCore/SqlSugar.EntityFrameworkCore.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SqlSugar.EntityFrameworkCore.SpecificationTests/SqlSugar.EntityFrameworkCore.SpecificationTests.csproj" />
+    <Project Path="tests/SqlSugar.EntityFrameworkCore.Tests/SqlSugar.EntityFrameworkCore.Tests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/SqlSugar.EntityFrameworkCore.Sample/SqlSugar.EntityFrameworkCore.Sample.csproj" />
+  </Folder>
+</Solution>

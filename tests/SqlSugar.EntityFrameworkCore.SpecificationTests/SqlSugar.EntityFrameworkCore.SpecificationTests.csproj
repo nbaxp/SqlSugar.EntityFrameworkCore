@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPublishable>false</IsPublishable>
+    <IsPackable>false</IsPackable>
+    <!-- Microsoft.Testing.Platform 要求测试工程可执行（YTest.MTP.XUnit2 提供 MTP 入口）。 -->
+    <OutputType>Exe</OutputType>
+    <!-- 测试工程（例外）：不跟随仓库的“警告即错误”。运行链：xunit v2 + YTest.MTP.XUnit2（MTP）。 -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);EF1001;CS1591;xUnit1051</NoWarn>
+  </PropertyGroup>
+  <!--
+    官方 Specification Tests 包基于 xunit 2.x（v2）构建，不能直接用 xunit.v3；
+    用 YTest.MTP.XUnit2 适配器让 xunit v2 跑在 Microsoft.Testing.Platform 下（global.json 强制 MTP）。
+    包版本由 Directory.Packages.props 中央管理。
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Specification.Tests" />
+    <PackageReference Include="YTest.MTP.XUnit2" />
+    <PackageReference Include="xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SqlSugar.EntityFrameworkCore\SqlSugar.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+
+</Project>
