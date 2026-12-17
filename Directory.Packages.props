@@ -2,27 +2,29 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <MicrosoftVersion>10.0.13</MicrosoftVersion>
+    <MicrosoftVersion>10.0.16</MicrosoftVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Provider 本体 -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="$(MicrosoftVersion)" />
-    <PackageVersion Include="SqlSugarCore" Version="5.1.4.221" />
+    <PackageVersion Include="SqlSugarCore" Version="5.1.4.222" />
 
     <!-- 自建测试（xunit v3 + MTP）与官方规格测试（xunit v2 + YTest.MTP.XUnit2） -->
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Specification.Tests" Version="$(MicrosoftVersion)" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
-    <PackageVersion Include="xunit.v3" Version="4.0.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="YTest.MTP.XUnit2" Version="1.0.3" />
 
     <!-- 版本由 git tag 推导 -->
     <PackageVersion Include="MinVer" Version="8.0.0" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.405" />
+    <!-- 传递依赖被 SqlClient/Azure 拉入 8.0.1（含 GHSA-846f-f764-76mx 高危），提升到已修复版本。 -->
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
 </Project>

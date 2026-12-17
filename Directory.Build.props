@@ -6,8 +6,12 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1903</WarningsNotAsErrors>
     <NoWarn>$(NoWarn);CA1822;CA2007;1591;CS0162</NoWarn>
     <SatelliteResourceLanguages>zh-Hans;en-US</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 统一提升传递依赖的安全版本（SqlClient/Azure 会拉入 8.0.1）；版本由 Directory.Packages.props 提供。 -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" PrivateAssets="all" />
+  </ItemGroup>
 </Project>
