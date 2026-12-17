@@ -13,6 +13,9 @@
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
     <!-- 本库接管 EF Core 的 IQueryCompiler（内部 API），需抑制 EF1001。 -->
     <NoWarn>$(NoWarn);EF1001</NoWarn>
+    <!-- 版本由 git tag（v*）推导；显式给出前缀与下限，否则 MinVer 8 会收到空参数并退化为 0.0.0。 -->
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <MinVerMinimumMajorMinor>0.1</MinVerMinimumMajorMinor>
   </PropertyGroup>
 
   <!-- 包版本统一由仓库根的 Directory.Packages.props（中央包管理）提供。 -->
