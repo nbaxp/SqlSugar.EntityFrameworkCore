@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出
+        uses: actions/checkout@v7
+
+      - name: 安装 .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 还原
+        run: dotnet restore SqlSugar.EntityFrameworkCore.slnx
+
+      - name: 编译
+        run: dotnet build SqlSugar.EntityFrameworkCore.slnx -c Release --no-restore
+
+      - name: 测试
+        run: dotnet test SqlSugar.EntityFrameworkCore.slnx -c Release --no-build --no-restore

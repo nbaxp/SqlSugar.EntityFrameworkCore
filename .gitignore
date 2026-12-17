@@ -21,3 +21,7 @@ artifacts/
 *.db
 *.db-shm
 *.db-wal
+
+# 临时文件与日志
+.temp_*
+*.log

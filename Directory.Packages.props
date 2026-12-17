@@ -23,5 +23,6 @@
 
     <!-- 版本由 git tag 推导 -->
     <PackageVersion Include="MinVer" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="8.0.0" />
   </ItemGroup>
 </Project>

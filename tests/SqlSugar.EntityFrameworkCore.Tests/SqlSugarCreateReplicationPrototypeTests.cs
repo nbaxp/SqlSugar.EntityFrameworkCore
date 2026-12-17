@@ -164,8 +164,6 @@ public class SqlSugarCreateReplicationPrototypeTests
             SqliteConnection.ClearAllPools();
             File.Delete(path);
         }
-
-        Assert.True(true);
     }
 
     private static SqlSugarClient BuildMappedClient(DbContextOptions<ProtoDbContext> options, string path)
