@@ -5,12 +5,14 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: read
-
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # 申请 GitHub OIDC token，用于向 nuget.org 换取临时 API key
+      id-token: write
+
     steps:
       - name: 检出
         uses: actions/checkout@v7
@@ -35,9 +37,17 @@ jobs:
       - name: 打包
         run: dotnet pack src/SqlSugar.EntityFrameworkCore/SqlSugar.EntityFrameworkCore.csproj -c Release --no-build --no-restore -o artifacts/packages
 
+      # 临时 API key 只有 1 小时有效期，必须紧挨着发布步骤
+      - name: NuGet 登录（OIDC → 临时 API Key）
+        uses: NuGet/login@v1
+        id: login
+        with:
+          # nuget.org 的 Profile name，不是邮箱
+          user: ${{ secrets.NUGET_USER }}
+
       - name: 发布到 nuget.org
         env:
-          NUGET_AUTH_TOKEN: ${{ secrets.NUGET_API_KEY }}
+          NUGET_AUTH_TOKEN: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           # dotnet 的通配符只在当前目录生效，带目录前缀会报“文件不存在”
           cd artifacts/packages
