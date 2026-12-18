@@ -538,7 +538,7 @@ git -C .refs/sqlsugar sparse-checkout set Src/Asp.NetCore2/SqlSugar
 - **D4 列默认值**（A）：DDL 注入 `DEFAULT` + 插入省略未赋值列 + 回读真实值；当时多方言 `ALTER` 与正则注入 DDL 属过度设计，不宜照搬。测试 `SqlSugarDefaultValueTests` 3 条已注释。
 - **D5 `SetConnectionString`**：当前 setter 静默无效；应明确报错或真正生效（公开行为变更，需评估调用方）。测试 `SqlSugarConnectionStringTests` 对应用例已注释且为 `private`，需重写。
 - **D6 `GenerateCreateScript` 增强**：复用的零件（`BuildForeignKeyClauses` / `LimitIdentifier`）仍在，接线即可补外键与索引标识符翻译；列默认值依赖 D4，不应单独恢复。测试 `SqlSugarGenerateScriptTests` 3 条已注释。
-- **D7 可空转换列读回**：`SqlSugarValueConversion.cs:92` 的 `IsInstanceOfType` 对 `DateTime?` 装箱值判假，需处理 `Nullable.GetUnderlyingType`；测试 `SqlSugarHostUsageTests` 对应用例已注释。
+- **D7 可空转换列读回**：`SqlSugarValueConversion.cs:92` 的 `IsInstanceOfType` 对 `DateTime?` 装箱值判假，需处理 `Nullable.GetUnderlyingType`；测试 `SqlSugarHostUsageTests` 对应用例已注释。该项**从未在库仓落地**（该文件全历史仅 `d34e44e` 初始化一次提交），此前文档标注“已修复”属误记。
 
 #### 矩阵表达不了的其他待办（非能力项）
 

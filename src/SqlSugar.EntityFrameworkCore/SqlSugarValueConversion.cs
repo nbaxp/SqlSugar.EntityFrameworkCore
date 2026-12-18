@@ -89,7 +89,8 @@ internal static class SqlSugarValueConversion
             foreach (var (propertyInfo, converter) in converters)
             {
                 var value = propertyInfo.GetValue(entity);
-                if (value is null || !converter.ProviderClrType.IsInstanceOfType(value))
+                var providerType = Nullable.GetUnderlyingType(converter.ProviderClrType) ?? converter.ProviderClrType;
+                if (value is null || !providerType.IsInstanceOfType(value))
                 {
                     continue;
                 }

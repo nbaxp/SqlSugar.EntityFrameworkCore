@@ -103,6 +103,38 @@ public class SqlSugarValueConversionTests
     }
 
     [Fact]
+    public async Task 可空转换列_直接读库_Kind为Utc()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            // 用 ADO.NET 直接写入 UTC 文本，绕开写入路径：本用例只验证读侧的 provider 值回转换。
+            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText =
+                    "INSERT INTO converted_orders (Status, CreatedAt, ShippedAt, Amount, Title) " +
+                    "VALUES ('Paid', '2026-01-01 00:00:00', '2026-01-01 01:30:00', 1.0, 'raw')";
+                command.ExecuteNonQuery();
+            }
+
+            await using var context = new ConversionDbContext(options);
+            var order = await context.Orders.SingleAsync();
+
+            // 可空转换列的 ProviderClrType 是 DateTime?，而装箱值是 DateTime；
+            // 未按 Nullable.GetUnderlyingType 判断时会整列跳过回转换，Kind 停在 Unspecified。
+            Assert.NotNull(order.ShippedAt);
+            Assert.Equal(DateTimeKind.Utc, order.ShippedAt.Value.Kind);
+            Assert.Equal(new DateTime(2026, 1, 1, 1, 30, 0), order.ShippedAt.Value);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task 按枚举集合过滤()
     {
         var (databasePath, options) = CreateDatabase();
