@@ -35,7 +35,7 @@ services.AddDbContext<AppDbContext>(options =>
 >
 > 1. **正向**用例断言结果正确；**反向/闸门**用例断言降级行为（回退后结果仍正确，或明确报错）。
 > 2. **下推类改动必须有可判别的“确实下推了”断言**：用 SQL 日志判形状（单条 SELECT / 含 JOIN / 含 EXISTS），或用变更跟踪判“源实体未被物化”。
-> 3. **提交前跑全量** `dotnet test`（在**仓库根**执行、不带任何参数，覆盖两个测试工程），当前 **302 + 3** 全绿、解 0 警 0 错。
+> 3. **提交前跑全量** `dotnet test`（在**仓库根**执行、不带任何参数，覆盖两个测试工程），当前 **305 + 3** 全绿、解 0 警 0 错。
 > 4. **文档同步**：新增能力后要回头更新本文档的“已支持 / 不可下推 / 待办”列表——否则文档会自相矛盾。
 > 5. **按能力名 grep 测试目录不能当作覆盖证据**（会有假阴性，如 `HasMaxLength` 由 DDL 断言覆盖）；以“真实用例 + 断言”为准。
 > 6. 覆盖审计方法：按能力枚举 → 找“文档列为已支持但测试零命中”的项 → **逐条核实实现与真实覆盖** → 补测。**每个能力的对应测试登记在《能力 ↔ 测试对照表》（见下）。**
@@ -197,7 +197,7 @@ tests/SqlSugar.EntityFrameworkCore.SpecificationTests/  官方 Specification Tes
 ```sh
 # 以下命令均从仓库根目录执行
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
-dotnet test                                                       # 全部用例：自建 302 + 官方 3
+dotnet test                                                       # 全部用例：自建 305 + 官方 3
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查：无异常且关键打印符合预期
 ```
 
@@ -207,7 +207,7 @@ dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 
 ### 验证结果（实测）
 
-- 自建测试 **302** + 官方 Specification Tests **3**，全绿；解 0 警 0 错。
+- 自建测试 **305** + 官方 Specification Tests **3**，全绿；解 0 警 0 错。
 - 拆仓前用宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑，均 **292/292 通过**（脚本 `backend/tools/run-backend-integration.ps1`）。
 - 示例查询经实测生成：
 
@@ -430,7 +430,7 @@ SELECT `Id` AS `Id` , `Name` AS `Name` FROM `User` WHERE ( `Name` = 'Tom' ) ORDE
 | 库/表生命周期（EnsureCreated/EnsureDeleted/索引）                                                                                       | SqlSugarEnsureCreatedTests、SqlSugarMarkerAndTerminalTests、SqlSugarIndexAndRequiredTests                                                                                                           | `EnsureCreated_首次为true_已存在为false`、`Database_EnsureDeleted_删表后可重建`、`唯一索引按模型创建并生效`                                                                                                                                                                                                                                                                                                                                          |
 | 全局过滤器（默认/具名/匿名/IgnoreQueryFilters/随上下文变化）                                                                            | SqlSugarQueryFilterTests、SqlSugarNamedQueryFilterTests、SqlSugarFilterShapeMatrixTests                                                                                                             | `具名忽略软删_租户过滤器仍生效`、`匿名过滤器不被具名忽略关闭`、`过滤器随上下文属性变化_切换租户`                                                                                                                                                                                                                                                                                                                                                     |
 | 导航加载（Include/ThenInclude/隐式 Include / 字符串导航名 `Include("Posts.Comments")`）                                                 | SqlSugarIncludeTests、SqlSugarNavigationAccessTests                                                                                                                                                 | `Include_集合导航按外键分组挂载`、`ThenInclude_链式加载孙实体`、`Include_字符串导航名_集合与多级路径`、`Include_字符串导航名_遵循全局过滤器且与AsNoTracking组合`                                                                                                                                                                                                                                                                                     |
-| ~~Include 子实体跟踪~~（**未实现**，子实体不进跟踪器；`AsNoTracking` 跳过跟踪的路径可用）                                               | SqlSugarIncludeTrackingTests（仅 `AsNoTracking` 用例活跃，其余 3 条已注释）                                                                                                                         | `AsNoTracking的Include_不跟踪子实体`（活跃）；`Include集合导航后_无改动保存_不写库且全部为Unchanged` 等 3 条已注释                                                                                                                                                                                                                                                                                                                                   |
+| Include 子实体跟踪（子实体按 Unchanged 进跟踪器；无改动 SaveChanges=0；改子项只写 1 行；`AsNoTracking` 不跟踪）                         | SqlSugarIncludeTrackingTests                                                                                                                                                                        | `Include集合导航后_无改动保存_不写库且全部为Unchanged`、`Include引用导航后_无改动保存_不写库且全部为Unchanged`、`Include加载的子实体_修改后只写该行`、`AsNoTracking的Include_不跟踪子实体`                                                                                                                                                                                                                                                           |
 | ~~过滤式 Include~~（谓词被静默丢弃，未实现；测试文件已整类注释）                                                                        | SqlSugarFilteredIncludeTests（全部已注释）                                                                                                                                                          | 无活跃用例                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ~~列默认值~~（DDL 无 DEFAULT、未赋值列按 CLR 默认值落库，未实现）                                                                       | SqlSugarDefaultValueTests（3 条已注释）                                                                                                                                                             | `默认值_显式赋值_按赋值落库`（活跃，但不依赖默认值实现）；其余 3 条已注释                                                                                                                                                                                                                                                                                                                                                                            |
 | 连接串 API（`GetConnectionString` 返回配置值可用；`SetConnectionString` 静默无效，未实现）                                              | SqlSugarConnectionStringTests（`SetConnectionString` 用例已注释）                                                                                                                                   | `GetConnectionString_返回配置的连接串`（活跃）；`SetConnectionString_明确报NotSupportedException` 已注释                                                                                                                                                                                                                                                                                                                                             |
@@ -532,7 +532,7 @@ git -C .refs/sqlsugar sparse-checkout set Src/Asp.NetCore2/SqlSugar
 
 > 曾在提交 `abf92be` 实现并有实测证据，因改动未匹配本仓既有约定而在 `26c48b3` 整体回退；当前实现与测试均不具备。原始证据见 `docs/REVIEW-2026-12-17.md`，历史实现可用 `git show abf92be` 查阅。重做时逐项落地、配套可判别断言，**不要整批 cherry-pick**。
 
-- **D1 Include 子实体跟踪**：物化的子实体应 `Unchanged` 进 `ChangeTracker`；先跟踪再 `Mount`。测试 `SqlSugarIncludeTrackingTests` 3 条已注释。
+- ~~**D1 Include 子实体跟踪**~~：**已修复**——子实体物化 + 读转换后按 `Unchanged` 进 `ChangeTracker`（含标识解析），再 `Mount`；`AsNoTracking` 跳过。跟踪判定抽为 `SqlSugarQueryEngine.ShouldTrack`，与父查询共用。测试 `SqlSugarIncludeTrackingTests` 4 条已启用。
 - **D2 过滤式 Include**（A）：`Include(x => x.Nav.Where(pred))` 当前谓词被静默丢弃；应下推到批查子查询并保留形状闸门。测试 `SqlSugarFilteredIncludeTests` 6 条已注释。
 - **D3 更新路径值转换**：非枚举转换列（如 DateTime→UTC）更新应写 provider 值；当时实现混用 `UpdateColumns` + `SetColumns` 违反自身约束，需重写。测试 `SqlSugarValueConversionTests` 3 条已注释。
 - **D4 列默认值**（A）：DDL 注入 `DEFAULT` + 插入省略未赋值列 + 回读真实值；当时多方言 `ALTER` 与正则注入 DDL 属过度设计，不宜照搬。测试 `SqlSugarDefaultValueTests` 3 条已注释。

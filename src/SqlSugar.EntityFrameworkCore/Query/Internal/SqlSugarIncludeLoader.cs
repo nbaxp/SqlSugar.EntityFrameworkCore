@@ -79,6 +79,16 @@ internal static class SqlSugarIncludeLoader
 
             var children = QueryChildren(client, context, navigation.TargetEntityType, childKey, parentKeyProperty.PropertyType, keys, plan);
             SqlSugarValueConversion.ApplyReadConversion(context, children);
+            if (SqlSugarQueryEngine.ShouldTrack(context, plan))
+            {
+                // 先按 Unchanged 跟踪（含标识解析），再挂载：否则挂的是未跟踪副本，
+                // DetectChanges 会把子实体判为 Modified，无改动 SaveChanges 也回写。
+                for (var i = 0; i < children.Count; i++)
+                {
+                    children[i] = SqlSugarEntityTracker.Track(context, navigation.TargetEntityType, children[i]);
+                }
+            }
+
             Mount(parents, navigation, childKey, parentKey, children);
 
             entitiesByPath[path] = children;

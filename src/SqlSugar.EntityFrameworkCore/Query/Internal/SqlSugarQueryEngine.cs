@@ -237,8 +237,7 @@ public static class SqlSugarQueryEngine
 
     #region 变更跟踪
 
-    /// <summary>按需把物化结果注册到 EF Core 变更跟踪器。</summary>
-    /// <summary>按需加载 Include 导航（在变更跟踪之后挂载，避免被误判为修改）。</summary>
+    /// <summary>按需加载 Include 导航。</summary>
     private static void LoadIncludes(SqlSugarClient client, DbContext? context, SqlSugarQueryPlan plan, Type elementType, object? result)
     {
         if (context is null || plan.IncludePaths.Count == 0 || result is null)
@@ -296,23 +295,28 @@ public static class SqlSugarQueryEngine
         return singleTrack is null ? result : singleTrack(result);
     }
 
-    /// <summary>返回跟踪委托；null 表示该结果无需跟踪（非实体、NoTracking 或上下文缺省）。</summary>
-    private static Func<object, object>? EnsureTrackable(Type elementType, DbContext? context, SqlSugarQueryPlan plan)
+    /// <summary>查询结果（含 Include 子实体）是否应注册到 ChangeTracker：两者共用同一判定，避免漂移。</summary>
+    internal static bool ShouldTrack(DbContext? context, SqlSugarQueryPlan plan)
     {
         if (context is null || plan.NoTracking)
         {
-            return null;
+            return false;
         }
 
         var behavior = context.GetService<IDbContextOptions>()
             .FindExtension<CoreOptionsExtension>()?
             .QueryTrackingBehavior;
-        if (behavior is QueryTrackingBehavior.NoTracking or QueryTrackingBehavior.NoTrackingWithIdentityResolution)
+        return behavior is not (QueryTrackingBehavior.NoTracking or QueryTrackingBehavior.NoTrackingWithIdentityResolution);
+    }
+
+    private static Func<object, object>? EnsureTrackable(Type elementType, DbContext? context, SqlSugarQueryPlan plan)
+    {
+        if (!ShouldTrack(context, plan))
         {
             return null;
         }
 
-        var entityType = context.Model.FindEntityType(elementType);
+        var entityType = context!.Model.FindEntityType(elementType);
         return entityType is null ? null : entity => SqlSugarEntityTracker.Track(context, entityType, entity);
     }
 
