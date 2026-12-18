@@ -11,25 +11,25 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// </summary>
 public class SqlSugarConnectionStringTests
 {
-    /*
-    // [Fact]
-    private void SetConnectionString_明确报NotSupportedException()
+    [Fact]
+    public void SetConnectionString_明确报NotSupportedException()
     {
         var (databasePath, options) = CreateDatabase();
         try
         {
             using var context = new IncludeDbContext(options);
+            var configuredConnectionString = context.Database.GetConnectionString();
 
             var exception = Assert.Throws<NotSupportedException>(
                 () => context.Database.SetConnectionString($"Data Source={databasePath}.other"));
             Assert.Contains("连接串", exception.Message, StringComparison.Ordinal);
+            Assert.Equal(configuredConnectionString, context.Database.GetConnectionString());
         }
         finally
         {
             DeleteDatabase(databasePath);
         }
     }
-    */
 
     [Fact]
     public void GetConnectionString_返回配置的连接串()

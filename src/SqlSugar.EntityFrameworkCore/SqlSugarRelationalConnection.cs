@@ -19,7 +19,6 @@ public sealed class SqlSugarRelationalConnection : IRelationalConnection
     private readonly IDbContextOptions _options;
     private readonly SqlSugarClientProvider _clientProvider;
     private readonly SqlSugarTransactionManager _transactionManager;
-    private string? _connectionStringOverride;
 
     /// <summary>构造。</summary>
     public SqlSugarRelationalConnection(
@@ -43,8 +42,9 @@ public sealed class SqlSugarRelationalConnection : IRelationalConnection
     /// <inheritdoc />
     public string? ConnectionString
     {
-        get => _connectionStringOverride ?? ConfiguredConnectionString;
-        set => _connectionStringOverride = value;
+        get => ConfiguredConnectionString;
+        set => throw new NotSupportedException(
+            "SqlSugar Provider 不支持在运行时改写连接串（SqlSugarClient 在创建时固定连接配置）；请在 UseSqlSugar 时指定连接串，或新建 DbContext。");
     }
 
     /// <inheritdoc />
