@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 
 using SqlSugar;
@@ -140,14 +141,33 @@ public sealed class SqlSugarRelationalDatabaseCreator : IRelationalDatabaseCreat
     {
         var client = _clientProvider.Client;
         var script = new StringBuilder();
+        var sqlBuilder = SqlSugarDialect.GetSqlBuilder(client);
+        var inlineForeignKeys = !SqlSugarDialect.SupportsAlterTableAddForeignKey(client.CurrentConnectionConfig.DbType);
 
-        foreach (var entityType in GetEntityTypes())
+        var entityTypes = GetModelEntityTypes();
+
+        foreach (var entityType in entityTypes)
         {
-            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(client, entityType, []) + ";");
+            var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
+            var clauses = inlineForeignKeys ? _databaseCreator.BuildForeignKeyClauses(client, entityType, tableName) : [];
+            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(client, entityType.ClrType, clauses) + ";");
+        }
+
+        if (!inlineForeignKeys)
+        {
+            // 与 EnsureCreated 一致：其余库在建表后追加外键约束（父表已存在，不依赖建表顺序）。
+            foreach (var entityType in entityTypes)
+            {
+                var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
+                foreach (var clause in _databaseCreator.BuildForeignKeyClauses(client, entityType, tableName))
+                {
+                    script.AppendLine($"ALTER TABLE {sqlBuilder.GetTranslationTableName(tableName)} ADD {clause};");
+                }
+            }
         }
 
         // SqlSugar CodeFirst 不建索引：与 EnsureCreated 一致地补出索引 DDL。
-        foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
+        foreach (var entityType in entityTypes)
         {
             var indexes = entityType.GetIndexes().ToList();
             if (indexes.Count == 0)
@@ -179,12 +199,30 @@ public sealed class SqlSugarRelationalDatabaseCreator : IRelationalDatabaseCreat
 
                 var indexName = index.FindAnnotation(IndexNameAnnotation)?.Value as string
                                 ?? $"IX_{tableName}_{string.Join('_', columns)}";
-                var columnSql = string.Join(", ", columns);
-                script.AppendLine($"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {indexName} ON {tableName} ({columnSql});");
+                var translatedIndexName = sqlBuilder.GetTranslationColumnName(SqlSugarDialect.LimitIdentifier(indexName));
+                var columnSql = string.Join(", ", columns.Select(sqlBuilder.GetTranslationColumnName));
+                script.AppendLine($"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {translatedIndexName} ON {sqlBuilder.GetTranslationTableName(tableName)} ({columnSql});");
             }
         }
 
         return script.ToString();
+    }
+
+    /// <summary>建脚本用的实体类型：与落库路径一致，共享类型实体显式报错（否则会生成重复表名）。</summary>
+    private IReadOnlyEntityType[] GetModelEntityTypes()
+    {
+        var entities = new List<IReadOnlyEntityType>();
+        foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
+        {
+            if (entityType.HasSharedClrType)
+            {
+                throw new NotSupportedException($"SqlSugar Provider 不支持共享类型（跳过导航/多对多联接）实体建脚本：{entityType.ClrType}。请改用显式连接实体建模多对多。");
+            }
+
+            entities.Add(entityType);
+        }
+
+        return entities.ToArray();
     }
 
     private Type[] GetEntityTypes()

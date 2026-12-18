@@ -12,6 +12,10 @@ namespace SqlSugar.EntityFrameworkCore;
 /// </summary>
 internal static class SqlSugarDialect
 {
+    /// <summary>取 SqlSugar 的标识符翻译器（内部类型强转集中于此，与建表/DDL 复用同一实例）。</summary>
+    public static ISqlBuilder GetSqlBuilder(SqlSugarClient client)
+        => ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+
     /// <summary>标识符引号（与 SqlSugar 各家 Builder 一致：MySql 反引号，SqlServer 方括号，其余双引号）。</summary>
     public static string QuoteIdentifier(string name, global::SqlSugar.DbType dbType) => dbType switch
     {

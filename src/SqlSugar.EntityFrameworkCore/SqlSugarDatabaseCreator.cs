@@ -181,7 +181,7 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
     /// <summary>非 SQLite：建表后用 <c>ALTER TABLE ... ADD CONSTRAINT</c> 补外键（父表已存在，不依赖建表顺序）。</summary>
     private void ApplyForeignKeysByAlter(SqlSugarClient client)
     {
-        var sqlBuilder = ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+        var sqlBuilder = SqlSugarDialect.GetSqlBuilder(client);
         foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
         {
             var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
@@ -222,7 +222,7 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
     /// <summary>
     /// 按 EF 模型生成 FOREIGN KEY 子句；**不支持即显式报错**（影子外键 / Schema / SetNull 列不可空 / 未知 DeleteBehavior），不静默跳过。
     /// </summary>
-    private List<string> BuildForeignKeyClauses(SqlSugarClient client, IReadOnlyEntityType entityType, string tableName)
+    internal List<string> BuildForeignKeyClauses(SqlSugarClient client, IReadOnlyEntityType entityType, string tableName)
     {
         if (!string.IsNullOrEmpty(entityType.GetSchema()))
         {
@@ -239,7 +239,7 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
             .ToDictionary(column => column.PropertyName, column => column.DbColumnName);
 
         // 用 SqlSugar 自己的标识符翻译（与它建表一致：MySQL/SQLite 反引号、PG 转小写、SqlServer 方括号）。
-        var sqlBuilder = ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+        var sqlBuilder = SqlSugarDialect.GetSqlBuilder(client);
 
         var clauses = new List<string>();
         foreach (var foreignKey in foreignKeys)
@@ -301,7 +301,7 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
     /// </summary>
     private void CreateIndexes(SqlSugarClient client)
     {
-        var sqlBuilder = ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+        var sqlBuilder = SqlSugarDialect.GetSqlBuilder(client);
         foreach (var entityType in _currentDbContext.Context.Model.GetEntityTypes())
         {
             var indexes = entityType.GetIndexes().ToList();

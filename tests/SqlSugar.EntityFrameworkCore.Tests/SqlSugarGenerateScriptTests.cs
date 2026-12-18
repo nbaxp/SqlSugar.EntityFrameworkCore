@@ -16,9 +16,8 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// </summary>
 public class SqlSugarGenerateScriptTests
 {
-    /*
-    // [Fact]
-    private async Task 建表脚本_含外键约束()
+    [Fact]
+    public async Task 建表脚本_含外键约束()
     {
         var (databasePath, options) = CreateDatabase();
         try
@@ -26,34 +25,50 @@ public class SqlSugarGenerateScriptTests
             await using var context = new ScriptDbContext(options);
             var script = context.Database.GenerateCreateScript();
 
-            Assert.Contains("FOREIGN KEY", script, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("REFERENCES", script, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("script_blogs", script, StringComparison.Ordinal);
-            Assert.Contains("script_posts", script, StringComparison.Ordinal);
+            // 执行脚本后查 PRAGMA，确认外键确实挂在 script_posts.BlogId → script_blogs.Id。
+            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using (var create = connection.CreateCommand())
+                {
+                    create.CommandText = script;
+                    create.ExecuteNonQuery();
+                }
+
+                using var pragma = connection.CreateCommand();
+                pragma.CommandText = "PRAGMA foreign_key_list('script_posts')";
+                using var reader = pragma.ExecuteReader();
+                var found = false;
+                while (reader.Read())
+                {
+                    if (reader.GetString(reader.GetOrdinal("table")) == "script_blogs"
+                        && reader.GetString(reader.GetOrdinal("from")) == "BlogId"
+                        && reader.GetString(reader.GetOrdinal("to")) == "Id")
+                    {
+                        found = true;
+                    }
+                }
+
+                Assert.True(found, "脚本生成的外键应为 script_posts.BlogId → script_blogs.Id");
+            }
         }
         finally
         {
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
-    private async Task 建表脚本_索引DDL使用翻译后的标识符()
+    [Fact]
+    public async Task 建表脚本_索引DDL使用翻译后的标识符()
     {
         var (databasePath, options) = CreateDatabase();
         try
         {
             await using var context = new ScriptDbContext(options);
-            var sqlBuilder = ((DbMaintenanceProvider)context.GetService<SqlSugarClientProvider>().Client.DbMaintenance).SqlBuilder;
-
             var script = context.Database.GenerateCreateScript();
 
-            // 索引 DDL 的表名/列名/索引名都必须走 SqlBuilder 翻译（裸名在 PG 下大小写不匹配、保留字直接语法错）。
-            var expected = $"CREATE UNIQUE INDEX {sqlBuilder.GetTranslationColumnName("IX_script_posts_BlogId_Title")}"
-                           + $" ON {sqlBuilder.GetTranslationTableName("script_posts")}"
-                           + $" ({sqlBuilder.GetTranslationColumnName("BlogId")}, {sqlBuilder.GetTranslationColumnName("Title")})";
+            // SQLite 下 SqlBuilder 用反引号翻译标识符；写死期望串，避免用同一 sqlBuilder 自证。
+            const string expected = "CREATE UNIQUE INDEX `IX_script_posts_BlogId_Title` ON `script_posts` (`BlogId`, `Title`)";
             Assert.Contains(expected, script, StringComparison.Ordinal);
         }
         finally
@@ -61,7 +76,6 @@ public class SqlSugarGenerateScriptTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
     /*
     // [Fact]
@@ -109,7 +123,7 @@ public class ScriptBlog
     public List<ScriptPost> Posts { get; set; } = [];
 }
 
-/// <summary>D6 用子实体（外键 + 唯一索引 + 默认值）。</summary>
+/// <summary>D6 用子实体（外键 + 唯一索引）。</summary>
 [Table("script_posts")]
 public class ScriptPost
 {
@@ -119,11 +133,10 @@ public class ScriptPost
 
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>默认值列（建表脚本里也要带 DEFAULT）。</summary>
     public int Rank { get; set; }
 }
 
-/// <summary>D6 用上下文：外键 + 唯一索引 + 默认值。</summary>
+/// <summary>D6 用上下文：外键 + 唯一索引。</summary>
 public sealed class ScriptDbContext(DbContextOptions<ScriptDbContext> options) : DbContext(options)
 {
     public DbSet<ScriptBlog> Blogs => Set<ScriptBlog>();

@@ -173,7 +173,7 @@ internal sealed class SqlSugarUpdateExecutor
 
         var keyword = client.Ado.SqlParameterKeyWord;
         // 用 SqlSugar 自己的标识符翻译（与建表一致；否则 PG 下大小写不匹配会报 relation 不存在）
-        var sqlBuilder = ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+        var sqlBuilder = SqlSugarDialect.GetSqlBuilder(client);
         var table = sqlBuilder.GetTranslationTableName(SqlSugarModelMapping.ResolveTableName(entry.EntityType));
 
         foreach (var property in emptyGuidKeys)
