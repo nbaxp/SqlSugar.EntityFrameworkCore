@@ -257,6 +257,89 @@ internal sealed class SqlSugarUpdateExecutor
         => client.CurrentConnectionConfig.MoreSettings?.TableEnumIsString == true
            && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType).IsEnum;
 
+    /// <summary>该修改列是否必须由单独的 <c>SetColumns</c> 写入 provider 值。</summary>
+    private static bool TryGetConvertedSetter(
+        SqlSugarClient client,
+        IUpdateEntry entry,
+        IProperty property,
+        out (string Name, object Value) setter)
+    {
+        setter = default;
+        if (!SqlSugarValueConversion.HasConverter(property) || IsEnumHandledBySqlSugar(client, property))
+        {
+            return false;
+        }
+
+        var current = entry.GetCurrentValue(property);
+        var providerValue = SqlSugarValueConversion.ToProvider(property, current);
+        if (providerValue is null || Equals(providerValue, current))
+        {
+            // null 保持实体更新路径：SetColumns(name, null) 会把参数定型成 text，PostgreSQL 报 42804。
+            // 转换后与原值相同（如已是 UTC 的 DateTime）时实体写入的结果也正确，无需拆成第二条。
+            return false;
+        }
+
+        setter = (property.Name, providerValue);
+        return true;
+    }
+
+    /// <summary>供事务判定使用：该条目是否会因值转换发出第二条 UPDATE。</summary>
+    internal static bool NeedsConvertedUpdate(SqlSugarClient client, IUpdateEntry entry)
+        => GetModifiedProperties(entry).Any(property => TryGetConvertedSetter(client, entry, property, out _));
+
+    /// <summary>供事务判定使用：该新增条目插入后是否还会补写一条转换列 UPDATE。</summary>
+    internal static bool NeedsConvertedInsert(SqlSugarClient client, IUpdateEntry entry)
+        => entry.EntityType.GetProperties().Any(property =>
+            property.PropertyInfo is not null
+            && !entry.IsStoreGenerated(property)
+            && TryGetConvertedSetter(client, entry, property, out _));
+
+    private static (string[] Columns, List<(string Name, object Value)> Setters) SplitUpdateColumns(
+        SqlSugarClient client,
+        IUpdateEntry entry,
+        IReadOnlyList<IProperty> modified)
+    {
+        var columns = new List<string>(modified.Count);
+        var setters = new List<(string Name, object Value)>();
+        foreach (var property in modified)
+        {
+            if (TryGetConvertedSetter(client, entry, property, out var setter))
+            {
+                setters.Add(setter);
+            }
+            else
+            {
+                columns.Add(property.Name);
+            }
+        }
+
+        return ([.. columns], setters);
+    }
+
+    // 实体对象更新 + 限定列：SqlSugar 按实体属性的 CLR 类型定型参数，null 也能正确写入。
+    private static IUpdateable<T> BuildEntityUpdate<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<string> columns)
+        where T : class, new()
+        => client.Updateable((T)entry.ToEntityEntry().Entity)
+            .UpdateColumns([.. columns])
+            .Where(BuildPredicate<T>(entry));
+
+    // 纯表达式更新：绝不携带实体，避免与 SetColumns 混用把未转换的模型值写回。
+    private static IUpdateable<T> BuildSetterUpdate<T>(
+        SqlSugarClient client,
+        IUpdateEntry entry,
+        IReadOnlyList<(string Name, object Value)> setters,
+        bool useOriginalValues)
+        where T : class, new()
+    {
+        var updateable = client.Updateable<T>().Where(BuildPredicate<T>(entry, useOriginalValues));
+        foreach (var (name, value) in setters)
+        {
+            updateable = updateable.SetColumns(name, value);
+        }
+
+        return updateable;
+    }
+
     private static int UpdateCore<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch)
         where T : class, new()
     {
@@ -266,15 +349,24 @@ internal sealed class SqlSugarUpdateExecutor
             return 0;
         }
 
-        // 用**实体对象更新 + 限定列**（而非 SetColumns）：SqlSugar 会按实体属性的 CLR 类型定型参数，
-        // 因此 null 能正确写入（SetColumns(name, null) 会把参数定型成 text，Npgsql 报
-        // “column ... is of type uuid but expression is of type text”）。
-        var entity = (T)entry.ToEntityEntry().Entity;
-        var updateable = client.Updateable(entity)
-            .UpdateColumns(modified.Select(property => property.Name).ToArray())
-            .Where(BuildPredicate<T>(entry));
+        var (columns, setters) = SplitUpdateColumns(client, entry, modified);
+        if (setters.Count == 0)
+        {
+            return CheckAffected(entry, BuildEntityUpdate<T>(client, entry, columns).ExecuteCommand());
+        }
 
-        return CheckAffected(entry, updateable.ExecuteCommand());
+        if (columns.Length == 0)
+        {
+            // 只有转换列：唯一一条 UPDATE 用原值 WHERE，并发令牌不能被削弱。
+            return CheckAffected(entry, BuildSetterUpdate<T>(client, entry, setters, useOriginalValues: true).ExecuteCommand());
+        }
+
+        // 普通列先写；第一条 0 行立即抛，绝不继续发第二条。
+        var affected = CheckAffected(entry, BuildEntityUpdate<T>(client, entry, columns).ExecuteCommand());
+
+        // 并发令牌若被第一条改写，第二条必须用当前值定位，否则会被第一条自己阻断。
+        CheckAffected(entry, BuildSetterUpdate<T>(client, entry, setters, useOriginalValues: false).ExecuteCommand());
+        return affected;
     }
 
     private static int DeleteCore<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch)
@@ -374,12 +466,33 @@ internal sealed class SqlSugarUpdateExecutor
             return 0;
         }
 
-        var entity = (T)entry.ToEntityEntry().Entity;
-        var updateable = client.Updateable(entity)
-            .UpdateColumns(modified.Select(property => property.Name).ToArray())
-            .Where(BuildPredicate<T>(entry));
+        var (columns, setters) = SplitUpdateColumns(client, entry, modified);
+        if (setters.Count == 0)
+        {
+            return CheckAffected(
+                entry,
+                await BuildEntityUpdate<T>(client, entry, columns).ExecuteCommandAsync(cancellationToken).ConfigureAwait(false));
+        }
 
-        return CheckAffected(entry, await updateable.ExecuteCommandAsync(cancellationToken).ConfigureAwait(false));
+        if (columns.Length == 0)
+        {
+            return CheckAffected(
+                entry,
+                await BuildSetterUpdate<T>(client, entry, setters, useOriginalValues: true)
+                    .ExecuteCommandAsync(cancellationToken)
+                    .ConfigureAwait(false));
+        }
+
+        var affected = CheckAffected(
+            entry,
+            await BuildEntityUpdate<T>(client, entry, columns).ExecuteCommandAsync(cancellationToken).ConfigureAwait(false));
+
+        CheckAffected(
+            entry,
+            await BuildSetterUpdate<T>(client, entry, setters, useOriginalValues: false)
+                .ExecuteCommandAsync(cancellationToken)
+                .ConfigureAwait(false));
+        return affected;
     }
 
     private static async Task<int> DeleteCoreAsync<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch, CancellationToken cancellationToken)

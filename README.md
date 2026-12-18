@@ -35,7 +35,7 @@ services.AddDbContext<AppDbContext>(options =>
 >
 > 1. **正向**用例断言结果正确；**反向/闸门**用例断言降级行为（回退后结果仍正确，或明确报错）。
 > 2. **下推类改动必须有可判别的“确实下推了”断言**：用 SQL 日志判形状（单条 SELECT / 含 JOIN / 含 EXISTS），或用变更跟踪判“源实体未被物化”。
-> 3. **提交前跑全量** `dotnet test`（在**仓库根**执行、不带任何参数，覆盖两个测试工程），当前 **305 + 3** 全绿、解 0 警 0 错。
+> 3. **提交前跑全量** `dotnet test`（在**仓库根**执行、不带任何参数，覆盖两个测试工程），当前 **310 + 3** 全绿、解 0 警 0 错。
 > 4. **文档同步**：新增能力后要回头更新本文档的“已支持 / 不可下推 / 待办”列表——否则文档会自相矛盾。
 > 5. **按能力名 grep 测试目录不能当作覆盖证据**（会有假阴性，如 `HasMaxLength` 由 DDL 断言覆盖）；以“真实用例 + 断言”为准。
 > 6. 覆盖审计方法：按能力枚举 → 找“文档列为已支持但测试零命中”的项 → **逐条核实实现与真实覆盖** → 补测。**每个能力的对应测试登记在《能力 ↔ 测试对照表》（见下）。**
@@ -78,12 +78,12 @@ tests/SqlSugar.EntityFrameworkCore.SpecificationTests/  官方 Specification Tes
 - **SQL 生成与执行**：完全交给 SqlSugar。
 - **模型映射**：`SqlSugarModelMapping` 读取 EF 模型的 `Relational:TableName` / `Relational:ColumnName` 注解及 `[Table]` / `[Column]` 特性，经 `ConfigureExternalServices.EntityNameService` / `EntityService` 注入 SqlSugar，因此 `ToTable` / `HasColumnName` 与特性映射均生效；无映射时沿用 SqlSugar 命名约定。精度取模型的 `Precision` / `Scale` 注解（EF 10 命名，旧的 `Relational:Precision` 读不到）映射为 `decimal(p,s)`。
 - **建库建表**：`SqlSugarDatabaseCreator` 基于 EF 模型调用 SqlSugar CodeFirst，故 `context.Database.EnsureCreated()` 可用（同样遵循上述映射，包括主键与自增）；EF 的 `HasIndex`（含唯一索引）由 `DbMaintenance.CreateIndex` 显式创建（SqlSugar CodeFirst 不会自行建索引，索引名默认推导为 `IX_表_列...`，已存在则跳过）。列默认值（`HasDefaultValue` / `HasDefaultValueSql`）**当前未实现**：SqlSugar 的建表 DDL 不渲染 `DefaultValue`（实测 SQLite 整段丢失），Provider 未做注入，DDL 与写入均不体现默认值（曾有一次实现被整体回退，见《待办》）。
-- **写入**：`SqlSugarDatabase.SaveChanges` 把 EF 的变更条目交给 `SqlSugarUpdateExecutor`：Added → `Insertable`（自增主键回填到实体）、Modified → `Updateable` + `UpdateColumns`（**只写被修改的列**）、Deleted → `Deleteable`；WHERE 由主键 + 并发令牌的**原值**构成，0 行受影响时抛 `DbUpdateConcurrencyException`。
-- **事务**：`SqlSugarTransactionManager` / `SqlSugarDbContextTransaction` 把 EF 事务映射到 SqlSugar Ado（`BeginTran`/`CommitTran`/`RollbackTran`，含异步），Dispose 未提交时隐式回滚；多行保存且无活动事务时 `SaveChanges` 自动包裹事务。
+- **写入**：`SqlSugarDatabase.SaveChanges` 把 EF 的变更条目交给 `SqlSugarUpdateExecutor`：Added → `Insertable`（自增主键回填到实体）、Modified → 普通列走 `Updateable` + `UpdateColumns`（**只写被修改的列**），非枚举转换列在 provider 值与原值不同时另发一条纯表达式 `UPDATE` 写 provider 值；Deleted → `Deleteable`；WHERE 由主键 + 并发令牌的**原值**构成，0 行受影响时抛 `DbUpdateConcurrencyException`。
+- **事务**：`SqlSugarTransactionManager` / `SqlSugarDbContextTransaction` 把 EF 事务映射到 SqlSugar Ado（`BeginTran`/`CommitTran`/`RollbackTran`，含异步），Dispose 未提交时隐式回滚；预计命令数 &gt; 1（多行保存，或单条 Added/Modified 因值转换拆成两条命令）且无活动事务时 `SaveChanges` 自动包裹事务。
 - **变更跟踪**：查询结果默认注册进 EF `ChangeTracker`（含标识解析：同主键复用已跟踪实例），使「查询 → 改属性 → SaveChanges」与原生 Provider 一致；`AsNoTracking` 等标记跳过跟踪。
-- **值转换**：`SqlSugarValueConversion` 处理 EF 的 `HasConversion`（主项目用全局配置给**所有枚举**配了 `HasConversion<string>()`、给所有 `DateTime` 配了 UTC 双向转换，因此这是存储格式兼容的必需项）。读侧：物化后把 provider 值转回模型值（仅当当前值确为 provider 类型时，因 SqlSugar 已能自行把字符串列读成枚举）；写侧——枚举：模型里**所有**枚举都映射为字符串时，Provider 给 SqlSugar 开 `MoreSettings.TableEnumIsString`，插入即**按字符串一步写入**（不再需要事后补 UPDATE）；写侧——其余转换（如 DateTime→UTC）：SqlSugar 无对应开关，插入后仅在**转换值确实变化**时才补一条 `Updateable`（已是 UTC 的 DateTime 与原值相同 → 不补；null → 不补）。
+- **值转换**：`SqlSugarValueConversion` 处理 EF 的 `HasConversion`（主项目用全局配置给**所有枚举**配了 `HasConversion<string>()`、给所有 `DateTime` 配了 UTC 双向转换，因此这是存储格式兼容的必需项）。读侧：物化后把 provider 值转回模型值（仅当当前值确为 provider 类型时，因 SqlSugar 已能自行把字符串列读成枚举）；写侧——枚举：模型里**所有**枚举都映射为字符串时，Provider 给 SqlSugar 开 `MoreSettings.TableEnumIsString`，插入即**按字符串一步写入**（不再需要事后补 UPDATE）；写侧——其余转换（如 DateTime→UTC）：SqlSugar 无对应开关，插入后仅在**转换值确实变化**时才补一条 `Updateable`（已是 UTC 的 DateTime 与原值相同 → 不补；null → 不补）；更新时把这类列从实体更新拆出，用 `SetColumns` 写 provider 值（null/等值仍留实体路径）。转换器若把非 null 模型值映射成 provider null，当前写路径仍留实体更新，落库的是模型值而非 `NULL`；修正需显式 DbType 并经 PostgreSQL 实测，暂未实现。
   原因（AOP 实测，见 `SqlSugarInsertEnumCoercionProbeTests`）：SqlSugar 默认按实体属性类型把枚举 `Convert.ToInt64` 成数字；**字典插入（`Insertable(Dictionary)`）也不行**——它内部 `DeserializeObject<T>` 反序列化成实体后再走普通实体插入，照样强转。
-  **更新路径**：`UpdateCore` / `UpdateCoreAsync` 用 `Updateable(entity).UpdateColumns(...)` 只写被修改列，WHERE 用主键 + 并发令牌原值；枚举转换列由 `TableEnumIsString` 写成字符串。
+  **更新路径**：`UpdateCore` / `UpdateCoreAsync` 先拆分 modified 列——普通列与 null/等值转换列用 `Updateable(entity).UpdateColumns(...)`（按 CLR 类型定型参数），确需转换的列用纯 `Updateable<T>().SetColumns(...)`（不携带实体）；只有转换列时 WHERE 用原值，并发令牌被第一条改写时第二条用当前值；单条目两条 UPDATE 时自动包事务，`SaveChanges` 返回 1。枚举转换列由 `TableEnumIsString` 写成字符串。
   查询侧：谓词里与“带转换器的属性”比较的常量/闭包值，由 `SqlSugarValueConversionRewriter` 在查询引擎里（常量折叠**之后**）转成 provider 值——否则 SqlSugar 按值的运行时类型定型参数，PostgreSQL 严格比较直接报 `42883 operator does not exist: character varying = integer`；SQLite/MySQL 会隐式强转，故此前未暴露（SQLite 上枚举过滤会静默返回空）。枚举→字符串在表达式树里无合法转换，改写器把比较两侧装箱到 `object`，SqlSugar 解析时会剥掉 `Convert` 还原成“列 = 参数”。
   补充：**枚举集合**（`list.Contains(x.Status)`）在开关开启时由 SqlSugar 的 `ContainsArray` 自动转字符串，无需改写（实测 `按枚举集合过滤`）。
   实现上，**读取回转换**按模型缓存一份“每个 CLR 类型需回转换的属性”计划，避免逐行反射与转换器查找；`TableEnumIsString` 开关的判定也按模型缓存。
@@ -197,7 +197,7 @@ tests/SqlSugar.EntityFrameworkCore.SpecificationTests/  官方 Specification Tes
 ```sh
 # 以下命令均从仓库根目录执行
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
-dotnet test                                                       # 全部用例：自建 305 + 官方 3
+dotnet test                                                       # 全部用例：自建 310 + 官方 3
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查：无异常且关键打印符合预期
 ```
 
@@ -207,7 +207,7 @@ dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 
 ### 验证结果（实测）
 
-- 自建测试 **305** + 官方 Specification Tests **3**，全绿；解 0 警 0 错。
+- 自建测试 **310** + 官方 Specification Tests **3**，全绿；解 0 警 0 错。
 - 拆仓前用宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑，均 **292/292 通过**（脚本 `backend/tools/run-backend-integration.ps1`）。
 - 示例查询经实测生成：
 
@@ -383,7 +383,7 @@ SELECT `Id` AS `Id` , `Name` AS `Name` FROM `User` WHERE ( `Name` = 'Tom' ) ORDE
 12. **`GroupBy` 的聚合投影已下推为 GROUP BY**：`g.Count()`/`LongCount`/`Sum`/`Min`/`Max`/`Average` 与 **`g.Any()` / `g.Any(pred)`**（分别改写为 `COUNT(主键) > 0` 与 `SUM(CASE WHEN pred THEN 1 ELSE 0 END) > 0`）均在 SQL 里完成；**`GroupBy(...).Where(g => ...)` 下推为 SQL `HAVING`**（谓词同样经聚合改写器，只允许 `g.Key` 与聚合；含非聚合（如 `g.ElementAt(0)`）时回退内存分组）——**注：此为性能下推，该形状此前已能正确回退内存分组，仅未下推**；“返回分组本身”的形态与 EF 一致走内存分组（取回行后分组）。
     **关于 `ToDictionary` / 嵌套分组（澄清）**：`ToDictionary` 与 backend `BaseController` 里内层的 `g.GroupBy(...)`（`g` 是 `IGrouping` → `IEnumerable`）**都是 `Enumerable`（LINQ-to-Objects）方法，不是 EF 查询运算符**（`System.Linq.Queryable` 不提供任何 `To*`）——它们**本来就在内存执行**，不存在“要不要下推 / EF 是否下推”的问题；我们的引擎只接管可查询部分（`GroupBy(k)`），随后由 `Enumerable` 在内存完成字典/嵌套分组构造（已有测试 `GroupBy_按键分组并可客户端构造字典`）。
     （`SelectMany` 已下推为 INNER JOIN；未下推的形状见《实现要点》。）
-13. **值转换的写入成本**：有转换器的实体插入是“插入 + 一次 `Updateable` 修正”两步（因 SqlSugar 会强制把枚举写成数字）；这两步不受自动事务保护（单条插入），存在极短中间态。
+13. **值转换的写入成本**：有转换器的实体插入是“插入 + 一次 `Updateable` 修正”两步（因 SqlSugar 会强制把枚举写成数字）；更新同时改普通列与确需转换的列也是“普通列 UPDATE + 转换列 UPDATE”两步。两者都由 `SaveChanges` 按预计命令数自动包事务（显式 `AutoTransactionBehavior.Never` 时调用方自担）；只有转换列的更新仍是一条，单条目 `SaveChanges` 返回 1。
 14. `DatabaseFacade` 的关系型扩展：**（a）`GetConnectionString` / `GetDbConnection` / `GenerateCreateScript` 均已支持**——Provider 注册 `IRelationalConnection`（暴露 SqlSugar `Ado.Connection`）与 `IRelationalDatabaseCreator`（建表脚本：复用 SqlSugar CodeFirst 的列映射与 DDL 模板 + 补外键与索引、标识符经 SqlBuilder 翻译；实测 `SqlSugarGenerateScriptTests`，仅 SQLite 路径）；**（b）`Migrate`/`MigrateAsync` 为明确的产品范围决策不做**（用户已确认不做数据迁移，建表统一走 `EnsureCreated`）。注意：`ProviderName` **属于已支持项**（由 `IDatabaseProvider` 提供），不属于此类。
 15. **SQL / 错误日志（已实测验证）**：SqlSugar 的 SQL 与异常已接到宿主日志管线（`SqlSugarClientProvider` 里 `Aop.OnLogExecuting` / `Aop.OnError` → `ILoggerFactory`，分类 `SqlSugar.EntityFrameworkCore.Database.Command`）：
     - **SQL 用 `Information` 级**（对齐 EFCore 的 `Database.Command` 默认级别，宿主默认配置 `Default: Information` 下即可见）；参数值仅在开启敏感数据日志时输出。
@@ -530,11 +530,11 @@ git -C .refs/sqlsugar sparse-checkout set Src/Asp.NetCore2/SqlSugar
 
 #### 被回退待重做的能力（D1–D7）
 
-> 曾在提交 `abf92be` 实现并有实测证据，因改动未匹配本仓既有约定而在 `26c48b3` 整体回退；当前实现与测试均不具备。原始证据见 `docs/REVIEW-2026-12-17.md`，历史实现可用 `git show abf92be` 查阅。重做时逐项落地、配套可判别断言，**不要整批 cherry-pick**。
+> 曾在提交 `abf92be` 实现并有实测证据，因改动未匹配本仓既有约定而在 `26c48b3` 整体回退；当前按下方清单逐项重做，部分已修复、部分仍待办。原始证据见 `docs/REVIEW-2026-12-17.md`，历史实现可用 `git show abf92be` 查阅。重做时逐项落地、配套可判别断言，**不要整批 cherry-pick**。
 
 - ~~**D1 Include 子实体跟踪**~~：**已修复**——子实体物化 + 读转换后按 `Unchanged` 进 `ChangeTracker`（含标识解析），再 `Mount`；`AsNoTracking` 跳过。跟踪判定抽为 `SqlSugarQueryEngine.ShouldTrack`，与父查询共用。测试 `SqlSugarIncludeTrackingTests` 4 条已启用。
 - **D2 过滤式 Include**（A）：`Include(x => x.Nav.Where(pred))` 当前谓词被静默丢弃；应下推到批查子查询并保留形状闸门。测试 `SqlSugarFilteredIncludeTests` 6 条已注释。
-- **D3 更新路径值转换**：非枚举转换列（如 DateTime→UTC）更新应写 provider 值；当时实现混用 `UpdateColumns` + `SetColumns` 违反自身约束，需重写。测试 `SqlSugarValueConversionTests` 3 条已注释。
+- ~~**D3 更新路径值转换**~~：**已修复**——非枚举转换列更新写 provider 值；普通列与转换列分两条 `UPDATE`（不混用实体与 `SetColumns`），按预计命令数自动包事务（插入补写也覆盖），只有转换列时仍是一条且 WHERE 用原值。测试 `SqlSugarValueConversionTests` 5 条已启用（含更新与插入补写失败回滚）。
 - **D4 列默认值**（A）：DDL 注入 `DEFAULT` + 插入省略未赋值列 + 回读真实值；当时多方言 `ALTER` 与正则注入 DDL 属过度设计，不宜照搬。测试 `SqlSugarDefaultValueTests` 3 条已注释。
 - **D5 `SetConnectionString`**：当前 setter 静默无效；应明确报错或真正生效（公开行为变更，需评估调用方）。测试 `SqlSugarConnectionStringTests` 对应用例已注释且为 `private`，需重写。
 - ~~**D6 `GenerateCreateScript` 增强**~~：**已修复**——外键 clauses 复用 `BuildForeignKeyClauses`（SQLite 内联 / 其余 `ALTER`），索引标识符走 SqlBuilder 翻译 + `LimitIdentifier`；测试 `SqlSugarGenerateScriptTests` 2 条已启用。列默认值仍依赖 D4，不在本项范围。
@@ -542,7 +542,7 @@ git -C .refs/sqlsugar sparse-checkout set Src/Asp.NetCore2/SqlSugar
 
 #### 矩阵表达不了的其他待办（非能力项）
 
-- **多方言建表契约（FK / 唯一索引）无真实实例验证**：库侧 `SqlSugarWideModelEnsureCreatedTests` 与 `SqlSugarForeignKeyTests` 均基于 SQLite（读 `sqlite_master`）；SqlServer / PostgreSQL / MySQL 的建表约束只有"假连接串 → SQL 生成"探针，未连真实库校验 `sys.foreign_keys` / `pg_index` / `information_schema.STATISTICS`。宿主 `SchemaConstraintTests` 的方言分支已移除（宿主集成测固定跑 SQLite 双 provider）。
+- **多方言建表契约（FK / 唯一索引）未做系统目录级验证**：新增的真实三方数据库矩阵覆盖建表、CRUD、值转换和事务回滚，但不查 `sys.foreign_keys` / `pg_index` / `information_schema.STATISTICS`；库侧 FK / 索引细节仍只有 SQL 形状断言。宿主 `SchemaConstraintTests` 的方言分支已移除（宿主集成测固定跑 SQLite 双 provider）。
 - **schema 映射**（SqlSugar `EntityNameService` 未暴露 schema 位）
 - **按 `DbType` 推导列类型（已调查，结论：不改）**：SqlSugar 按 CLR 类型 + DbType 自行推导（我们只覆盖显式类型/精度/自增列）。**实测发现 SQLite 下 `decimal` 的差异**（见已知限制 #18）：默认映射数值语义正确但 >15 位丢精度；**完整对齐需写数据库特定代码，故不做**。
 - **官方测试扩展**：`StoreGeneratedTestBase` / `BuiltInDataTypesTestBase` / `DataBindingTestBase` / `NorthwindQueryTestBase`；当前阻塞于 SqlSugar 模型限制（非 public 构造函数、field-only 映射、异型主键），`NorthwindQueryTestBase` 另受 `Queryable.Join` 等形状影响

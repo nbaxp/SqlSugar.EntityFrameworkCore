@@ -287,8 +287,7 @@ public class SqlSugarValueConversionTests
         }
     }
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 更新非枚举转换列_落库为转换后的值()
     {
         var (databasePath, options) = CreateTaggedDatabase();
@@ -320,10 +319,8 @@ public class SqlSugarValueConversionTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 同一行同时改转换列与普通列_两者都落库()
     {
         var (databasePath, options) = CreateTaggedDatabase();
@@ -362,10 +359,8 @@ public class SqlSugarValueConversionTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 只有转换列且带并发令牌_单条更新()
     {
         var (databasePath, options) = CreateTaggedDatabase();
@@ -394,7 +389,7 @@ public class SqlSugarValueConversionTests
                 Assert.Equal(0, stored.Version);
             }
 
-            // 只有转换列时仍是单条 UPDATE，并发令牌用于定位（原值未变 → 不受第一条改写影响）。
+            // 只有转换列时仍是单条 UPDATE，并发令牌用原值定位（不能因拆分路径而失效）。
             Assert.Equal("v:beta", QueryScalar(databasePath, "SELECT Tag FROM tagged_records LIMIT 1"));
         }
         finally
@@ -402,7 +397,82 @@ public class SqlSugarValueConversionTests
             DeleteDatabase(databasePath);
         }
     }
-    */
+
+    [Fact]
+    public async Task 转换列更新失败时普通列回滚()
+    {
+        var (databasePath, options) = CreateTaggedDatabase();
+        try
+        {
+            int id;
+            await using (var context = new TaggedDbContext(options))
+            {
+                var record = new TaggedRecord { Tag = "alpha", Note = "n1" };
+                context.Records.Add(record);
+                await context.SaveChangesAsync();
+                id = record.Id;
+            }
+
+            // 让第二条（转换列）UPDATE 失败：第一条已写 Note/Version，必须随事务一起回滚。
+            ExecuteNonQuery(databasePath, """
+                CREATE TRIGGER fail_converted_update
+                BEFORE UPDATE OF Tag ON tagged_records
+                WHEN NEW.Tag = 'v:beta'
+                BEGIN
+                    SELECT RAISE(ABORT, 'second update failed');
+                END;
+                """);
+
+            await using (var context = new TaggedDbContext(options))
+            {
+                var record = await context.Records.SingleAsync(item => item.Id == id);
+                record.Tag = "beta";
+                record.Note = "n2";
+                record.Version += 1;
+                var exception = await Assert.ThrowsAnyAsync<Exception>(() => context.SaveChangesAsync());
+                Assert.Contains("second update failed", exception.ToString(), StringComparison.Ordinal);
+            }
+
+            Assert.Equal("v:alpha", QueryScalar(databasePath, "SELECT Tag FROM tagged_records LIMIT 1"));
+            Assert.Equal("n1", QueryScalar(databasePath, "SELECT Note FROM tagged_records LIMIT 1"));
+            Assert.Equal("0", QueryScalar(databasePath, "SELECT Version FROM tagged_records LIMIT 1"));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task 插入转换列补写失败时插入行回滚()
+    {
+        var (databasePath, options) = CreateTaggedDatabase();
+        try
+        {
+            // 插入先写模型值 "alpha"，补写 UPDATE 才会写 "v:alpha"；让补写失败以验证整行回滚。
+            ExecuteNonQuery(databasePath, """
+                CREATE TRIGGER fail_insert_conversion
+                BEFORE UPDATE OF Tag ON tagged_records
+                WHEN NEW.Tag = 'v:alpha'
+                BEGIN
+                    SELECT RAISE(ABORT, 'insert conversion failed');
+                END;
+                """);
+
+            await using (var context = new TaggedDbContext(options))
+            {
+                context.Records.Add(new TaggedRecord { Tag = "alpha" });
+                var exception = await Assert.ThrowsAnyAsync<Exception>(() => context.SaveChangesAsync());
+                Assert.Contains("insert conversion failed", exception.ToString(), StringComparison.Ordinal);
+            }
+
+            Assert.Equal("0", QueryScalar(databasePath, "SELECT COUNT(*) FROM tagged_records"));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
 
     [Fact]
     public async Task 转换列置空_落库为NULL()
@@ -470,6 +540,15 @@ public class SqlSugarValueConversionTests
         context.Database.EnsureCreated();
 
         return (databasePath, options);
+    }
+
+    private static void ExecuteNonQuery(string databasePath, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={databasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     private static string? QueryScalar(string databasePath, string sql)
