@@ -42,7 +42,8 @@ pre-commit:
       stage_fixed: true
       fail_text: '提交被拒绝：prettier 格式化失败'
 
-    # 编译 + 全量测试（.cs/.csproj/.props/.targets/.slnx 变更时触发，含删除）
+    # 编译 + 默认 SQLite 测试（.cs/.csproj/.props/.targets/.slnx 变更时触发，含删除）
+    # 真连 MySQL/PostgreSQL 的三库矩阵交给 CI 与 run-tests-all-databases.sh，钩子不依赖 Docker。
     verify:
       priority: 5
       timeout: '20m'

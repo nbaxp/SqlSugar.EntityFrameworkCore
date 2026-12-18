@@ -1,0 +1,40 @@
+# 本地集成测试用的数据库实例（仅开发使用，不参与打包）
+name: sqlsugar-efcore-db
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    container_name: sqlsugar-efcore-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: dev
+      TZ: Asia/Shanghai
+    ports:
+      - "53306:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: postgres:18.7
+    container_name: sqlsugar-efcore-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dev
+      TZ: Asia/Shanghai
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s

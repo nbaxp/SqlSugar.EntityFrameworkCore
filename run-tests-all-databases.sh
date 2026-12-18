@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# 真实三方数据库测试入口：先启动 compose 中的 MySQL / PostgreSQL，再跑全量 dotnet test。
+# SQLite 用例使用临时文件；MySQL/PG 用例连接 compose 服务并在结束后清理随机库。
+set -euo pipefail
+cd "$(dirname "$0")"
+
+initial_running="$(docker compose ps --status running --services | tr -d '\r')"
+docker compose up -d --wait
+
+cleanup() {
+  current_running="$(docker compose ps --status running --services | tr -d '\r')"
+  for service in mysql postgres; do
+    if ! printf '%s\n' "$initial_running" | grep -qx "$service" \
+      && printf '%s\n' "$current_running" | grep -qx "$service"; then
+      docker compose stop "$service"
+    fi
+  done
+}
+trap cleanup EXIT
+
+export WTA_TEST_ALL_DB=1
+dotnet test "$@"

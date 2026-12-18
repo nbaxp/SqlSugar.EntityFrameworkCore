@@ -35,7 +35,7 @@ services.AddDbContext<AppDbContext>(options =>
 >
 > 1. **正向**用例断言结果正确；**反向/闸门**用例断言降级行为（回退后结果仍正确，或明确报错）。
 > 2. **下推类改动必须有可判别的“确实下推了”断言**：用 SQL 日志判形状（单条 SELECT / 含 JOIN / 含 EXISTS），或用变更跟踪判“源实体未被物化”。
-> 3. **提交前跑全量** `dotnet test`（在**仓库根**执行、不带任何参数，覆盖两个测试工程），当前 **310 + 3** 全绿、解 0 警 0 错。
+> 3. **提交前跑全量**：裸跑 `dotnet test` 默认 SQLite（自建 312 + 官方 3 = 315）；真连三库用 `bash run-tests-all-databases.sh`（脚本设 `WTA_TEST_ALL_DB=1`，自建 316 + 官方 3 = 319，已实测全绿、0 警 0 错）。
 > 4. **文档同步**：新增能力后要回头更新本文档的“已支持 / 不可下推 / 待办”列表——否则文档会自相矛盾。
 > 5. **按能力名 grep 测试目录不能当作覆盖证据**（会有假阴性，如 `HasMaxLength` 由 DDL 断言覆盖）；以“真实用例 + 断言”为准。
 > 6. 覆盖审计方法：按能力枚举 → 找“文档列为已支持但测试零命中”的项 → **逐条核实实现与真实覆盖** → 补测。**每个能力的对应测试登记在《能力 ↔ 测试对照表》（见下）。**
@@ -192,22 +192,23 @@ tests/SqlSugar.EntityFrameworkCore.SpecificationTests/  官方 Specification Tes
 
 ### 运行
 
-> 测试与行为基准统一用 SQLite（`EFCore.Sqlite` 是唯一基准），这不代表推荐用 SQLite 承载目标场景；换方言只需换 `DbType`。
+> SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量测试另含真连 SQLite / MySQL / PostgreSQL 的矩阵用例，由脚本先启动 compose 后执行。
 
 ```sh
 # 以下命令均从仓库根目录执行
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
-dotnet test                                                       # 全部用例：自建 310 + 官方 3
+dotnet test                                                       # 默认：SQLite（自建 312 + 官方 3 = 315）
+bash run-tests-all-databases.sh                                   # 全量：先启 compose，设 WTA_TEST_ALL_DB=1，自建 316 + 官方 3（真连 SQLite/MySQL/PG）
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查：无异常且关键打印符合预期
 ```
 
 **端到端（可选）**：宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 可用 `WTA_TEST_DB_PROVIDER=sqlsugar-sqlite` 把整批集成测试切到本 Provider；一键双跑脚本为宿主仓 `backend/tools/run-backend-integration.ps1`（需宿主引用本包或本地包源）。
 
-测试链：自建测试为 **xunit v3 + Microsoft.Testing.Platform**；官方 Specification Tests 包基于 xunit 2.x，用 `YTest.MTP.XUnit2` 适配到 MTP。两者都由根 `global.json` 的 `test.runner` 统一驱动，在仓库根直接 `dotnet test` 即可。
+测试链：自建测试为 **xunit v3 + Microsoft.Testing.Platform**；官方 Specification Tests 包基于 xunit 2.x，用 `YTest.MTP.XUnit2` 适配到 MTP。两者都由根 `global.json` 的 `test.runner` 统一驱动；默认 `dotnet test` 只跑 SQLite，完整三库矩阵用 `bash run-tests-all-databases.sh`（内部设 `WTA_TEST_ALL_DB=1`）。
 
 ### 验证结果（实测）
 
-- 自建测试 **310** + 官方 Specification Tests **3**，全绿；解 0 警 0 错。
+- 裸跑 `dotnet test` 默认 SQLite：自建 **312** + 官方 Specification Tests **3** = **315**；`bash run-tests-all-databases.sh` 全量：自建 **316** + 官方 **3** = **319**，全绿、解 0 警 0 错；其中 6 条矩阵用例真连 SQLite / MySQL / PostgreSQL。
 - 拆仓前用宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑，均 **292/292 通过**（脚本 `backend/tools/run-backend-integration.ps1`）。
 - 示例查询经实测生成：
 

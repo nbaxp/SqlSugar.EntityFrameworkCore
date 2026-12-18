@@ -18,6 +18,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="MySqlConnector" />
+    <PackageReference Include="Npgsql" />
     <!-- 与 EF 官方 SQLite Provider 做**行为对照**（结果一致性验收）；README 已把 EFCore.Sqlite 定为行为基准。 -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

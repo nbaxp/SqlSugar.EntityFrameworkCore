@@ -14,6 +14,9 @@
     <!-- 自建测试（xunit v3 + MTP）与官方规格测试（xunit v2 + YTest.MTP.XUnit2） -->
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(MicrosoftVersion)" />
+    <!-- 真连 MySQL / PostgreSQL 的测试客户端（不是 SQL 生成探针）。 -->
+    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
+    <PackageVersion Include="Npgsql" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Specification.Tests" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
