@@ -440,7 +440,7 @@ public static class SqlSugarQueryEngine
             plan.Steps.AddRange(steps);
         }
 
-        new IncludePathCollector(plan.IncludePaths).Visit(translateSource);
+        new IncludePathCollector(plan.IncludePaths, plan.IncludeFilters).Visit(translateSource);
 
         // 集合导航上的 Any（如 x.Items.Any(i => i.Name == keyword)）重写为带外键关联的实体子查询（EXISTS），
         // 使部分“导航访问”不再需要回退客户端求值。
@@ -628,8 +628,8 @@ public static class SqlSugarQueryEngine
     internal static LambdaExpression RebindContext(LambdaExpression filter, DbContext context)
         => (LambdaExpression)new ContextRebindingVisitor(context).Visit(filter)!;
 
-    /// <summary>收集 Include / ThenInclude 的导航路径（支持表达式与字符串两种重载）。</summary>
-    private sealed class IncludePathCollector(List<string> paths) : ExpressionVisitor
+    /// <summary>收集 Include / ThenInclude 的导航路径与过滤谓词（支持表达式与字符串两种重载）。</summary>
+    private sealed class IncludePathCollector(List<string> paths, Dictionary<string, LambdaExpression> filters) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> _paths = [];
 
@@ -642,12 +642,16 @@ public static class SqlSugarQueryEngine
                 return node;
             }
 
-            var member = GetMemberName(node.Arguments[1]);
-            if (member is null)
+            var target = GetIncludeTarget(node.Arguments[1]);
+            if (target is null)
             {
-                return node;
+                // 不能静默丢弃：丢掉 Include 会返回未过滤的导航，结果为错误数据。
+                throw new NotSupportedException(
+                    $"SqlSugar Provider 暂不支持该 Include 形状：{node.Arguments[1]}。"
+                    + "仅支持普通导航属性与 `导航.Where(谓词)`（谓词只允许直接使用被 Include 实体的标量属性）。");
             }
 
+            var (member, predicate) = target.Value;
             var path = node.Method.Name == "ThenInclude" && _paths.TryGetValue(node.Arguments[0], out var parent)
                 ? $"{parent}.{member}"
                 : member;
@@ -666,23 +670,48 @@ public static class SqlSugarQueryEngine
                 }
             }
 
+            if (predicate is not null)
+            {
+                filters[path] = predicate;
+            }
+
             return node;
         }
 
-        private static string? GetMemberName(Expression selector)
+        private static (string Path, LambdaExpression? Predicate)? GetIncludeTarget(Expression selector)
         {
-            if (selector is UnaryExpression { NodeType: ExpressionType.Quote } quote)
+            selector = StripQuote(selector);
+
+            if (selector is ConstantExpression { Value: string name })
             {
-                selector = quote.Operand;
+                return (name, null);
             }
 
-            return selector switch
+            if (selector is not LambdaExpression lambda)
             {
-                ConstantExpression { Value: string name } => name,
-                LambdaExpression lambda => Unwrap(lambda.Body)?.Member.Name,
-                _ => null
-            };
+                return null;
+            }
+
+            if (Unwrap(lambda.Body) is MemberExpression member)
+            {
+                return (member.Member.Name, null);
+            }
+
+            if (lambda.Body is MethodCallExpression { Method.Name: "Where", Arguments.Count: 2 } call
+                && Unwrap(call.Arguments[0]) is MemberExpression navigation
+                && StripQuote(call.Arguments[1]) is LambdaExpression predicate
+                && predicate.Parameters.Count == 1)
+            {
+                return (navigation.Member.Name, predicate);
+            }
+
+            return null;
         }
+
+        private static Expression StripQuote(Expression expression)
+            => expression is UnaryExpression { NodeType: ExpressionType.Quote } quote
+                ? quote.Operand
+                : expression;
 
         private static MemberExpression? Unwrap(Expression expression)
             => expression is UnaryExpression { NodeType: ExpressionType.Convert } convert

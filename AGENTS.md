@@ -87,7 +87,7 @@
 ## 编译与测试
 
 - 改动后 `dotnet build SqlSugar.EntityFrameworkCore.slnx`（Debug）
-- 在**仓库根**裸跑 `dotnet test` 默认只跑 SQLite（自建 312 + 官方 3）；提交钩子也用它，不依赖 Docker。完整三库矩阵用 `bash run-tests-all-databases.sh`（脚本先启 compose 并设 `WTA_TEST_ALL_DB=1`，当前 316 + 3 全绿、0 警 0 错）
+- 在**仓库根**裸跑 `dotnet test` 默认只跑 SQLite（自建 321 + 官方 3）；提交钩子也用它，不依赖 Docker。完整三库矩阵用 `bash run-tests-all-databases.sh`（脚本先启 compose 并设 `WTA_TEST_ALL_DB=1`，当前 325 + 3 全绿、0 警 0 错）
 - 不要在测试工程目录内裸跑 `dotnet test`：那里没有 `global.json`，会落到 VSTest 并报 MTP 冲突
 - 改动 C# 后执行 `dotnet format SqlSugar.EntityFrameworkCore.slnx`
 - 测试只覆盖关键功能并保持输出精简；断言必须真实有效，禁止 `Assert.True(true)` 等无意义断言

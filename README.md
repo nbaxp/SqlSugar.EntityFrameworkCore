@@ -35,7 +35,7 @@ services.AddDbContext<AppDbContext>(options =>
 >
 > 1. **正向**用例断言结果正确；**反向/闸门**用例断言降级行为（回退后结果仍正确，或明确报错）。
 > 2. **下推类改动必须有可判别的“确实下推了”断言**：用 SQL 日志判形状（单条 SELECT / 含 JOIN / 含 EXISTS），或用变更跟踪判“源实体未被物化”。
-> 3. **提交前跑全量**：裸跑 `dotnet test` 默认 SQLite（自建 312 + 官方 3 = 315）；真连三库用 `bash run-tests-all-databases.sh`（脚本设 `WTA_TEST_ALL_DB=1`，自建 316 + 官方 3 = 319，已实测全绿、0 警 0 错）。
+> 3. **提交前跑全量**：裸跑 `dotnet test` 默认 SQLite（自建 321 + 官方 3 = 324）；真连三库用 `bash run-tests-all-databases.sh`（脚本设 `WTA_TEST_ALL_DB=1`，自建 325 + 官方 3 = 328，已实测全绿、0 警 0 错）。
 > 4. **文档同步**：新增能力后要回头更新本文档的“已支持 / 不可下推 / 待办”列表——否则文档会自相矛盾。
 > 5. **按能力名 grep 测试目录不能当作覆盖证据**（会有假阴性，如 `HasMaxLength` 由 DDL 断言覆盖）；以“真实用例 + 断言”为准。
 > 6. 覆盖审计方法：按能力枚举 → 找“文档列为已支持但测试零命中”的项 → **逐条核实实现与真实覆盖** → 补测。**每个能力的对应测试登记在《能力 ↔ 测试对照表》（见下）。**
@@ -197,8 +197,8 @@ tests/SqlSugar.EntityFrameworkCore.SpecificationTests/  官方 Specification Tes
 ```sh
 # 以下命令均从仓库根目录执行
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
-dotnet test                                                       # 默认：SQLite（自建 312 + 官方 3 = 315）
-bash run-tests-all-databases.sh                                   # 全量：先启 compose，设 WTA_TEST_ALL_DB=1，自建 316 + 官方 3（真连 SQLite/MySQL/PG）
+dotnet test                                                       # 默认：SQLite（自建 321 + 官方 3 = 324）
+bash run-tests-all-databases.sh                                   # 全量：先启 compose，设 WTA_TEST_ALL_DB=1，自建 325 + 官方 3 = 328（真连 SQLite/MySQL/PG）
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查：无异常且关键打印符合预期
 ```
 
@@ -208,7 +208,7 @@ dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 
 ### 验证结果（实测）
 
-- 裸跑 `dotnet test` 默认 SQLite：自建 **312** + 官方 Specification Tests **3** = **315**；`bash run-tests-all-databases.sh` 全量：自建 **316** + 官方 **3** = **319**，全绿、解 0 警 0 错；其中 6 条矩阵用例真连 SQLite / MySQL / PostgreSQL。
+- 裸跑 `dotnet test` 默认 SQLite：自建 **321** + 官方 Specification Tests **3** = **324**；`bash run-tests-all-databases.sh` 全量：自建 **325** + 官方 **3** = **328**，全绿、解 0 警 0 错；其中 6 条矩阵用例真连 SQLite / MySQL / PostgreSQL。
 - 拆仓前用宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑，均 **292/292 通过**（脚本 `backend/tools/run-backend-integration.ps1`）。
 - 示例查询经实测生成：
 
@@ -291,13 +291,13 @@ SELECT `Id` AS `Id` , `Name` AS `Name` FROM `User` WHERE ( `Name` = 'Tom' ) ORDE
 
 **导航**
 
-| 能力                                                                  | 状态                                                                                                                                                                                                                  | 缺口      |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `Include` / `ThenInclude`（普通导航）                                 | ✅ 含字符串重载 `Include(string)`：多级路径（如 `"Posts.Comments"`）自动补齐前缀，与强类型等价                                                                                                                        | —         |
-| 过滤式 `Include(x => x.Nav.Where(pred))`（**集合导航**）              | ❌ **未实现**：谓词被静默丢弃（导航全量加载、过滤不生效）。曾实现过"下推子查询 + 形状闸门"，因整体回退已移除，见《待办》                                                                                              | A         |
-| 跳过导航 / 多对多（`Skip Navigation`）                                | ❌**建表即失败**（SqlSugar 无法为 EF 的共享类型联接表建表：其 CLR 类型是 `Dictionary<string,object>`，报 `Dictionary`2 创建失败`）；EF 支持（`SelectMany`/`Include`）；backend 用**显式连接实体**建模多对多，不受影响 | A         |
-| 显式加载 `Entry(e).Reference(...).Load()` / `.Collection(...).Load()` | ✅（EF 的 `Load` 走查询管线 → 本 Provider 接管）                                                                                                                                                                      | —         |
-| Lazy Loading（`UseLazyLoadingProxies`）                               | ❌ 未注册代理                                                                                                                                                                                                         | C（不做） |
+| 能力                                                                  | 状态                                                                                                                                                                                                                     | 缺口      |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| `Include` / `ThenInclude`（普通导航）                                 | ✅ 含字符串重载 `Include(string)`：多级路径（如 `"Posts.Comments"`）自动补齐前缀，与强类型等价                                                                                                                           | —         |
+| 过滤式 `Include(x => x.Nav.Where(pred))`（**集合导航**）              | ✅ 谓词下推到批查子查询，与全局过滤器叠加；闭包变量、多条件、`ThenInclude` 链路均可用；谓词含导航/值转换器、引用外层参数（父实体）或再套序列算子时明确报 `NotSupportedException`（形状闸门），不再静默丢弃。见《待办》D2 | —         |
+| 跳过导航 / 多对多（`Skip Navigation`）                                | ❌**建表即失败**（SqlSugar 无法为 EF 的共享类型联接表建表：其 CLR 类型是 `Dictionary<string,object>`，报 `Dictionary`2 创建失败`）；EF 支持（`SelectMany`/`Include`）；backend 用**显式连接实体**建模多对多，不受影响    | A         |
+| 显式加载 `Entry(e).Reference(...).Load()` / `.Collection(...).Load()` | ✅（EF 的 `Load` 走查询管线 → 本 Provider 接管）                                                                                                                                                                         | —         |
+| Lazy Loading（`UseLazyLoadingProxies`）                               | ❌ 未注册代理                                                                                                                                                                                                            | C（不做） |
 
 **模型 / 关系**
 
@@ -432,7 +432,7 @@ SELECT `Id` AS `Id` , `Name` AS `Name` FROM `User` WHERE ( `Name` = 'Tom' ) ORDE
 | 全局过滤器（默认/具名/匿名/IgnoreQueryFilters/随上下文变化）                                                                            | SqlSugarQueryFilterTests、SqlSugarNamedQueryFilterTests、SqlSugarFilterShapeMatrixTests                                                                                                             | `具名忽略软删_租户过滤器仍生效`、`匿名过滤器不被具名忽略关闭`、`过滤器随上下文属性变化_切换租户`                                                                                                                                                                                                                                                                                                                                                     |
 | 导航加载（Include/ThenInclude/隐式 Include / 字符串导航名 `Include("Posts.Comments")`）                                                 | SqlSugarIncludeTests、SqlSugarNavigationAccessTests                                                                                                                                                 | `Include_集合导航按外键分组挂载`、`ThenInclude_链式加载孙实体`、`Include_字符串导航名_集合与多级路径`、`Include_字符串导航名_遵循全局过滤器且与AsNoTracking组合`                                                                                                                                                                                                                                                                                     |
 | Include 子实体跟踪（子实体按 Unchanged 进跟踪器；无改动 SaveChanges=0；改子项只写 1 行；`AsNoTracking` 不跟踪）                         | SqlSugarIncludeTrackingTests                                                                                                                                                                        | `Include集合导航后_无改动保存_不写库且全部为Unchanged`、`Include引用导航后_无改动保存_不写库且全部为Unchanged`、`Include加载的子实体_修改后只写该行`、`AsNoTracking的Include_不跟踪子实体`                                                                                                                                                                                                                                                           |
-| ~~过滤式 Include~~（谓词被静默丢弃，未实现；测试文件已整类注释）                                                                        | SqlSugarFilteredIncludeTests（全部已注释）                                                                                                                                                          | 无活跃用例                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 过滤式 Include（谓词下推批查子查询；与全局过滤器叠加；不支持形状明确报错）                                                              | SqlSugarFilteredIncludeTests                                                                                                                                                                        | `过滤式Include_单谓词_只加载匹配的子项`、`过滤式Include_谓词含闭包变量_结果正确`、`过滤式Include_多条件谓词_结果正确`、`过滤式Include后接ThenInclude_仍按路径加载孙实体`、`过滤式Include_谓词含导航_明确报NotSupportedException`、`过滤式Include_再套排序取前N_明确报NotSupportedException`、`过滤式Include_谓词引用外层参数_明确报NotSupportedException`、`过滤式Include_与全局过滤器叠加`、`过滤式Include_只跟踪加载的子项_无改动不写库`           |
 | ~~列默认值~~（DDL 无 DEFAULT、未赋值列按 CLR 默认值落库，未实现）                                                                       | SqlSugarDefaultValueTests（3 条已注释）                                                                                                                                                             | `默认值_显式赋值_按赋值落库`（活跃，但不依赖默认值实现）；其余 3 条已注释                                                                                                                                                                                                                                                                                                                                                                            |
 | 连接串 API（`GetConnectionString` 返回配置值可用；`SetConnectionString` 静默无效，未实现）                                              | SqlSugarConnectionStringTests（`SetConnectionString` 用例已注释）                                                                                                                                   | `GetConnectionString_返回配置的连接串`（活跃）；`SetConnectionString_明确报NotSupportedException` 已注释                                                                                                                                                                                                                                                                                                                                             |
 | 建表脚本 GenerateCreateScript（建表 + 外键 + 索引标识符翻译；默认值未实现）                                                             | SqlSugarGenerateScriptTests、SqlSugarGenerateScriptDialectProbeTests、SqlSugarDatabaseFacadeTests                                                                                                   | `建表脚本_含外键约束`（PRAGMA 判别）、`建表脚本_索引DDL使用翻译后的标识符`（写死字面量）、`建表脚本_索引与外键标识符按方言翻译`（PG/MySQL/SqlServer 形状探针）、`关系型FacadeAPI_连接与建脚本均可用`                                                                                                                                                                                                                                                 |
@@ -534,7 +534,7 @@ git -C .refs/sqlsugar sparse-checkout set Src/Asp.NetCore2/SqlSugar
 > 曾在提交 `abf92be` 实现并有实测证据，因改动未匹配本仓既有约定而在 `26c48b3` 整体回退；当前按下方清单逐项重做，部分已修复、部分仍待办。原始证据见 `docs/REVIEW-2026-12-17.md`，历史实现可用 `git show abf92be` 查阅。重做时逐项落地、配套可判别断言，**不要整批 cherry-pick**。
 
 - ~~**D1 Include 子实体跟踪**~~：**已修复**——子实体物化 + 读转换后按 `Unchanged` 进 `ChangeTracker`（含标识解析），再 `Mount`；`AsNoTracking` 跳过。跟踪判定抽为 `SqlSugarQueryEngine.ShouldTrack`，与父查询共用。测试 `SqlSugarIncludeTrackingTests` 4 条已启用。
-- **D2 过滤式 Include**（A）：`Include(x => x.Nav.Where(pred))` 当前谓词被静默丢弃；应下推到批查子查询并保留形状闸门。测试 `SqlSugarFilteredIncludeTests` 6 条已注释。
+- ~~**D2 过滤式 Include**~~：**已修复**——`Include(x => x.Nav.Where(pred))` 的谓词下推到批查子查询，与全局过滤器叠加；闭包折叠、多条件、`ThenInclude` 链路均可用；谓词含导航/值转换器、引用外层参数（父实体）或再套序列算子时明确报 `NotSupportedException`，不再静默丢弃。测试 `SqlSugarFilteredIncludeTests` 9 条已启用（含软删叠加与跟踪组合）。
 - ~~**D3 更新路径值转换**~~：**已修复**——非枚举转换列更新写 provider 值；普通列与转换列分两条 `UPDATE`（不混用实体与 `SetColumns`），按预计命令数自动包事务（插入补写也覆盖），只有转换列时仍是一条且 WHERE 用原值。测试 `SqlSugarValueConversionTests` 5 条已启用（含更新与插入补写失败回滚）。
 - **D4 列默认值**（A）：DDL 注入 `DEFAULT` + 插入省略未赋值列 + 回读真实值；当时多方言 `ALTER` 与正则注入 DDL 属过度设计，不宜照搬。测试 `SqlSugarDefaultValueTests` 3 条已注释。
 - **D5 `SetConnectionString`**：当前 setter 静默无效；应明确报错或真正生效（公开行为变更，需评估调用方）。测试 `SqlSugarConnectionStringTests` 对应用例已注释且为 `private`，需重写。

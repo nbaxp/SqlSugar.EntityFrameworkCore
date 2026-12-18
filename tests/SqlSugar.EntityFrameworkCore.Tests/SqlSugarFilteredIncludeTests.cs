@@ -13,8 +13,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// </summary>
 public class SqlSugarFilteredIncludeTests
 {
-    /*
-    // [Fact]
+    [Fact]
     public async Task 过滤式Include_单谓词_只加载匹配的子项()
     {
         var (databasePath, options) = CreateDatabase();
@@ -36,10 +35,8 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 过滤式Include_谓词含闭包变量_结果正确()
     {
         var (databasePath, options) = CreateDatabase();
@@ -61,11 +58,9 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
-    private async Task 过滤式Include_多条件谓词_结果正确()
+    [Fact]
+    public async Task 过滤式Include_多条件谓词_结果正确()
     {
         var (databasePath, options) = CreateDatabase();
         try
@@ -85,11 +80,9 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
-    private async Task 过滤式Include后接ThenInclude_仍按路径加载孙实体()
+    [Fact]
+    public async Task 过滤式Include后接ThenInclude_仍按路径加载孙实体()
     {
         var (databasePath, options) = CreateDatabase();
         try
@@ -110,11 +103,9 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
-    private async Task 过滤式Include_谓词含导航_明确报NotSupportedException()
+    [Fact]
+    public async Task 过滤式Include_谓词含导航_明确报NotSupportedException()
     {
         var (databasePath, options) = CreateDatabase();
         try
@@ -132,11 +123,9 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
-    private async Task 过滤式Include_再套排序取前N_明确报NotSupportedException()
+    [Fact]
+    public async Task 过滤式Include_再套排序取前N_明确报NotSupportedException()
     {
         var (databasePath, options) = CreateDatabase();
         try
@@ -154,7 +143,74 @@ public class SqlSugarFilteredIncludeTests
             DeleteDatabase(databasePath);
         }
     }
-    */
+
+    [Fact]
+    public async Task 过滤式Include_谓词引用外层参数_明确报NotSupportedException()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new IncludeDbContext(options);
+
+            var exception = await Assert.ThrowsAsync<NotSupportedException>(() => context.Blogs
+                .Include(blog => blog.Posts.Where(post => post.BlogId == blog.Id))
+                .ToListAsync());
+
+            Assert.Contains("Include", exception.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task 过滤式Include_与全局过滤器叠加()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new IncludeDbContext(options);
+
+            var filtered = await context.Blogs
+                .Include(blog => blog.Posts.Where(post => post.Title == "P4"))
+                .SingleAsync(blog => blog.Id == 2);
+            Assert.Empty(filtered.Posts);
+
+            var ignored = await context.Blogs
+                .IgnoreQueryFilters()
+                .Include(blog => blog.Posts.Where(post => post.Title == "P4"))
+                .SingleAsync(blog => blog.Id == 2);
+            Assert.Equal([13], ignored.Posts.Select(post => post.Id));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task 过滤式Include_只跟踪加载的子项_无改动不写库()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new IncludeDbContext(options);
+
+            var blogs = await context.Blogs
+                .Include(blog => blog.Posts.Where(post => post.Title == "P1"))
+                .ToListAsync();
+
+            Assert.Equal([10], blogs.SelectMany(blog => blog.Posts).Select(post => post.Id));
+            Assert.Equal([10], context.ChangeTracker.Entries<IncludePost>().Select(entry => entry.Entity.Id));
+            Assert.All(context.ChangeTracker.Entries(), entry => Assert.Equal(EntityState.Unchanged, entry.State));
+            Assert.Equal(0, await context.SaveChangesAsync());
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
 
     private static (string DatabasePath, DbContextOptions<IncludeDbContext> Options) CreateDatabase()
     {
