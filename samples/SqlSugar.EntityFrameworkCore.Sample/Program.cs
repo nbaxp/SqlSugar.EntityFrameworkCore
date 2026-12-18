@@ -54,7 +54,7 @@ await using (var scope = provider.CreateAsyncScope())
 }
 
 // ③ 运行期：Guid 主键 / 枚举存字符串 / 时间存 UTC、全局过滤器（软删 + 租户）、乐观锁归档、
-//    Include（含自引用树）、审计拦截器、ChangeTracker.Clear、ExecuteSqlRaw、显式事务、ExecuteDelete。
+//    Include（含自引用树与字符串导航名）、审计拦截器、ChangeTracker.Clear、ExecuteSqlRaw、显式事务、ExecuteDelete。
 await using (var scope = provider.CreateAsyncScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
@@ -97,6 +97,10 @@ await using (var scope = provider.CreateAsyncScope())
 
     var trees = await context.Set<Category>().Include(category => category.Children).Where(category => category.ParentId == null).ToListAsync();
     Console.WriteLine($"分类树：{trees.Count} 个根，子节点 {trees[0].Children.Count} 个");
+
+    // 字符串导航名重载：对应宿主按 [ChildOf] 动态 Include(navProp.Name) 的写法
+    var treesByString = await context.Set<Category>().Include("Children").Where(category => category.ParentId == null).ToListAsync();
+    Console.WriteLine($"字符串 Include 分类树：{treesByString.Count} 个根，子节点 {treesByString[0].Children.Count} 个");
 
     context.ChangeTracker.Clear();
     Console.WriteLine($"ChangeTracker.Clear 后：{context.ChangeTracker.Entries().Count()} 条被跟踪");

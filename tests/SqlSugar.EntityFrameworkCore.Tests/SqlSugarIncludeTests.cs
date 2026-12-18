@@ -107,6 +107,64 @@ public class SqlSugarIncludeTests
         }
     }
 
+    [Fact]
+    public async Task Include_字符串导航名_集合与多级路径()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new IncludeDbContext(options);
+
+            // backend 的 IncludeReferences 以 navProp.Name 字符串调用 Include
+            var blogs = await context.Blogs
+                .Include("Posts")
+                .OrderBy(blog => blog.Id)
+                .ToListAsync();
+
+            Assert.Equal(2, blogs.Count);
+            Assert.Equal(2, blogs[0].Posts.Count);
+            Assert.Single(blogs[1].Posts);
+
+            var withComments = await context.Blogs
+                .Include("Posts.Comments")
+                .SingleAsync(blog => blog.Id == 1);
+
+            Assert.Equal(2, withComments.Posts.Single(p => p.Id == 10).Comments.Count);
+            Assert.Single(withComments.Posts.Single(p => p.Id == 11).Comments);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task Include_字符串导航名_遵循全局过滤器且与AsNoTracking组合()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new IncludeDbContext(options);
+
+            var tracked = await context.Blogs
+                .AsNoTracking()
+                .Include("Posts")
+                .SingleAsync(blog => blog.Id == 2);
+            Assert.Equal([12], tracked.Posts.Select(post => post.Id));
+            Assert.All(tracked.Posts, post => Assert.Equal(EntityState.Detached, context.Entry(post).State));
+
+            var all = await context.Blogs
+                .IgnoreQueryFilters()
+                .Include("Posts")
+                .SingleAsync(blog => blog.Id == 2);
+            Assert.Equal([12, 13], all.Posts.Select(post => post.Id).OrderBy(id => id));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
     private static (string DatabasePath, DbContextOptions<IncludeDbContext> Options) CreateDatabase()
     {
         SqliteConnection.ClearAllPools();

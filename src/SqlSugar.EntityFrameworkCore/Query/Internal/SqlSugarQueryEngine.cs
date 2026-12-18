@@ -649,9 +649,17 @@ public static class SqlSugarQueryEngine
                 : member;
 
             _paths[node] = path;
-            if (!paths.Contains(path))
+
+            // 字符串重载可含多级路径（如 "Posts.Comments"），只产生一条路径；
+            // loader 按前缀顺序查字典，需把各级前缀一并补齐（已有路径由 Contains 去重）。
+            var segments = path.Split('.');
+            for (var i = 1; i <= segments.Length; i++)
             {
-                paths.Add(path);
+                var prefix = string.Join('.', segments[..i]);
+                if (!paths.Contains(prefix))
+                {
+                    paths.Add(prefix);
+                }
             }
 
             return node;

@@ -51,7 +51,7 @@ pre-commit:
       run: |
         set -e
         dotnet build SqlSugar.EntityFrameworkCore.slnx --no-restore --nologo
-        dotnet test --no-build --no-restore --nologo
+        dotnet test
       fail_text: '提交被拒绝：build/test 未通过（要求 0 错误、0 警告）'
 
 commit-msg:
