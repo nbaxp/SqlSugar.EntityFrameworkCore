@@ -143,16 +143,24 @@ internal static class SqlSugarDialect
     /// 按数据库方言分发 <c>$PrimaryKey</c> 规则：SQLite（剥列内联 PK + 拼表级 <c>Primary key</c>）/ 其余（MySql 式：有主键则拼 <c>, Primary key(...)</c>）。
     /// 依赖 SqlSugar 的 protected API（版本耦合）——已有特征化护栏。
     /// </summary>
-    public static string BuildCreateTableSql(SqlSugarClient client, Type clrType, IReadOnlyList<string> extraTableConstraints)
+    public static string BuildCreateTableSql(
+        SqlSugarClient client,
+        Type clrType,
+        IReadOnlyList<string> extraTableConstraints,
+        IReadOnlyDictionary<string, string> columnDefaults)
         => client.CurrentConnectionConfig.DbType == global::SqlSugar.DbType.Sqlite
-            ? BuildSqliteCreateTableSql(client, clrType, extraTableConstraints)
-            : BuildPrimaryKeyClauseCreateTableSql(client, clrType, extraTableConstraints);
+            ? BuildSqliteCreateTableSql(client, clrType, extraTableConstraints, columnDefaults)
+            : BuildPrimaryKeyClauseCreateTableSql(client, clrType, extraTableConstraints, columnDefaults);
 
     /// <summary>
     /// 【SQLite】复刻 SqlSugar 的建表 SQL，并在 <c>$PrimaryKey</c> 槽位（表级约束尾巴）追加额外表级约束（如 FK）。
     /// 复刻规则：过滤 <c>IsIgnore==false</c> 的列、主键优先、复合主键拼 <c>Primary key(...)</c>。
     /// </summary>
-    public static string BuildSqliteCreateTableSql(SqlSugarClient client, Type clrType, IReadOnlyList<string> extraTableConstraints)
+    public static string BuildSqliteCreateTableSql(
+        SqlSugarClient client,
+        Type clrType,
+        IReadOnlyList<string> extraTableConstraints,
+        IReadOnlyDictionary<string, string> columnDefaults)
     {
         var entityColumnToDbColumn = EntityColumnToDbColumnMethod
             ?? throw new NotSupportedException("SqlSugar 内部方法 CodeFirstProvider.EntityColumnToDbColumn 未找到（版本不兼容），无法生成建表 SQL。");
@@ -181,11 +189,16 @@ internal static class SqlSugarDialect
         }
 
         var constraints = primaryKeyInfo + string.Concat(extraTableConstraints.Select(clause => ", " + clause));
-        return sql.Replace("$PrimaryKey", constraints);
+        sql = sql.Replace("$PrimaryKey", constraints);
+        return AppendColumnDefaults(sql, columns, columnDefaults);
     }
 
     /// <summary>非 SQLite（MySql 式）：有主键则拼 <c>, Primary key(...)</c>（与 MySqlDbMaintenance.CreateTable 一致，不剥列内联 PK）。</summary>
-    private static string BuildPrimaryKeyClauseCreateTableSql(SqlSugarClient client, Type clrType, IReadOnlyList<string> extraTableConstraints)
+    private static string BuildPrimaryKeyClauseCreateTableSql(
+        SqlSugarClient client,
+        Type clrType,
+        IReadOnlyList<string> extraTableConstraints,
+        IReadOnlyDictionary<string, string> columnDefaults)
     {
         var entityColumnToDbColumn = EntityColumnToDbColumnMethod
             ?? throw new NotSupportedException("SqlSugar 内部方法 CodeFirstProvider.EntityColumnToDbColumn 未找到（版本不兼容），无法生成建表 SQL。");
@@ -212,7 +225,115 @@ internal static class SqlSugarDialect
         }
 
         var constraints = primaryKeyInfo + string.Concat(extraTableConstraints.Select(clause => ", " + clause));
-        return sql.Replace("$PrimaryKey", constraints);
+        sql = sql.Replace("$PrimaryKey", constraints);
+        return AppendColumnDefaults(sql, columns, columnDefaults);
+    }
+
+    /// <summary>
+    /// 在列定义行就地追加 <c>DEFAULT &lt;字面量&gt;</c>。SqlSugar 5.1.4 的 DDL 模板不渲染 DefaultValue，
+    /// 故按列名精确锚定到该列的定义行插入——不使用正则扫描整段 SQL。列名经 SqlBuilder 翻译，与建表一致。
+    /// </summary>
+    private static string AppendColumnDefaults(
+        string sql,
+        IReadOnlyList<DbColumnInfo> columns,
+        IReadOnlyDictionary<string, string> columnDefaults)
+    {
+        if (columnDefaults.Count == 0)
+        {
+            return sql;
+        }
+
+        var rendered = sql;
+        foreach (var column in columns)
+        {
+            if (column.DbColumnName is not { } columnName
+                || !columnDefaults.TryGetValue(columnName, out var literal))
+            {
+                continue;
+            }
+
+            rendered = AppendDefaultToColumnLine(rendered, columnName, literal);
+        }
+
+        return rendered;
+    }
+
+    private static string AppendDefaultToColumnLine(string sql, string columnName, string literal)
+    {
+        var lines = sql.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var trimmed = line.TrimStart();
+            // 列定义行以带引号的列名开头（"Qty" / `Qty` / [Qty]）——剥掉引号后用物理列名精确锚定，
+            // 不依赖 SqlBuilder 的引号风格（SQLite 建表模板会把反引号换成双引号）。
+            var nameStart = trimmed.IndexOf(columnName, StringComparison.OrdinalIgnoreCase);
+            if (nameStart < 0 || !IsQuotedColumnStart(trimmed, nameStart, columnName.Length))
+            {
+                continue;
+            }
+
+            // 列定义行形如 `"Qty" integer NOT NULL  ,` 或 `"Amount" numeric(18,2) NOT NULL  ,`；
+            // 列定义截止到 depth==0 的逗号（其后是表级约束，如 `, CONSTRAINT ... FOREIGN KEY`）
+            // 或 depth==0 的右括号（末列）。类型自身的括号/逗号（numeric(18,2)/varchar(50)）必须跳过。
+            var trimmedEnd = trimmed.TrimEnd(); // 去掉行尾 \r
+            var cut = FindColumnDefinitionEnd(trimmedEnd);
+            var body = trimmedEnd[..cut].TrimEnd();
+            var rest = trimmedEnd[cut..];
+            var clause = $"{body} DEFAULT {literal}{rest}";
+            var prefixLength = line.Length - trimmed.Length;
+            var trailing = line[(prefixLength + trimmedEnd.Length)..]; // 行尾空白 / \r
+            lines[i] = line[..prefixLength] + clause + trailing;
+            return string.Join('\n', lines);
+        }
+
+        return sql;
+    }
+
+    /// <summary>列定义结尾：depth==0 的逗号或右括号处；跳过类型自带的括号（numeric(18,2) / varchar(50)）。</summary>
+    private static int FindColumnDefinitionEnd(string line)
+    {
+        var depth = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            switch (line[i])
+            {
+                case '(':
+                case '[':
+                    depth++;
+                    break;
+                case ')':
+                case ']':
+                    if (depth == 0)
+                    {
+                        return i;
+                    }
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    return i;
+            }
+        }
+
+        return line.Length;
+    }
+
+    private static bool IsQuotedColumnStart(string line, int nameStart, int nameLength)
+    {
+        if (nameStart == 0)
+        {
+            return true;
+        }
+
+        var before = line[nameStart - 1];
+        if (before is not ('"' or '`' or '['))
+        {
+            return false;
+        }
+
+        var afterIndex = nameStart + nameLength;
+        var expectedClose = before == '[' ? ']' : before;
+        return afterIndex < line.Length && line[afterIndex] == expectedClose;
     }
 
     /// <summary>反射调用并将 <see cref="TargetInvocationException"/> 解包（保留内部原始异常消息，如 SqlSugar 的建表失败原因）。</summary>

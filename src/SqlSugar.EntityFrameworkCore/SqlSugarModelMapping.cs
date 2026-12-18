@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Globalization;
 using System.Reflection;
 
 using Microsoft.EntityFrameworkCore;
@@ -137,6 +138,7 @@ internal sealed class SqlSugarModelMapping
                 {
                     mapping.AddColumnFacet(mapping._lengths, entityType, tableName, property.Name, maxLength);
                 }
+
             }
         }
 
@@ -196,6 +198,48 @@ internal sealed class SqlSugarModelMapping
             }
         };
     }
+
+    /// <summary>属性是否配置了数据库默认值（HasDefaultValue / HasDefaultValueSql）。以注解为准，不读哨兵值。</summary>
+    public static bool HasDatabaseDefault(IReadOnlyProperty property)
+        => property.FindAnnotation(RelationalAnnotationNames.DefaultValueSql)?.Value is string sql && sql.Length > 0
+           || property.FindAnnotation(RelationalAnnotationNames.DefaultValue)?.Value is not null;
+
+    /// <summary>
+    /// 从 EF 模型即时计算某实体的列默认值（物理列名 → SQL 字面量）。
+    /// 建表/建脚本处只有 <see cref="IModel" /> 与 CLR 类型，故走此静态入口。
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ComputeColumnDefaults(
+        IReadOnlyModel model, Type clrType, global::SqlSugar.DbType dbType)
+    {
+        var entityType = model.FindEntityType(clrType);
+        if (entityType is null)
+        {
+            return EmptyColumnDefaults;
+        }
+
+        var defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in entityType.GetProperties())
+        {
+            if (ResolveDefaultValue(property, dbType) is { } literal)
+            {
+                // MySQL 的 TEXT/BLOB 列不支持普通 `DEFAULT 'x'`，须写成表达式 `DEFAULT ('x')`；
+                // 对字符串字面量统一加括号（varchar 也接受该写法），HasDefaultValueSql 的原始 SQL 同样处理。
+                if (dbType is global::SqlSugar.DbType.MySql or global::SqlSugar.DbType.MySqlConnector
+                    or global::SqlSugar.DbType.OceanBase
+                    && literal.StartsWith('\'') && literal.EndsWith('\''))
+                {
+                    literal = $"({literal})";
+                }
+
+                defaults[ResolveColumnName(property.PropertyInfo, property)] = literal;
+            }
+        }
+
+        return defaults;
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyColumnDefaults =
+        new Dictionary<string, string>(StringComparer.Ordinal);
 
     private void AddKey(HashSet<string> target, IReadOnlyEntityType entityType, string tableName, string propertyName)
     {
@@ -312,6 +356,49 @@ internal sealed class SqlSugarModelMapping
         }
         return null;
     }
+
+    /// <summary>
+    /// 取列默认值的 SQL 字面量。判断“有无默认值”必须读注解：EF 10 的 <c>GetDefaultValue()</c>
+    /// 对无默认值的属性也会返回 CLR 哨兵值（如 0），拿它判断会把所有数值列都当成有默认值。
+    /// </summary>
+    private static string? ResolveDefaultValue(IReadOnlyProperty property, global::SqlSugar.DbType dbType)
+    {
+        if (property.FindAnnotation(RelationalAnnotationNames.DefaultValueSql)?.Value is string sql && sql.Length > 0)
+        {
+            return sql;
+        }
+
+        if (property.FindAnnotation(RelationalAnnotationNames.DefaultValue)?.Value is not { } modelValue)
+        {
+            return null;
+        }
+
+        // 枚举先经 provider 转换（如按字符串映射 → "Paid"），避免生成 `DEFAULT Paid` 语法错。
+        var providerValue = SqlSugarValueConversion.ToProvider(property, modelValue);
+        return providerValue is null ? null : ToSqlLiteral(providerValue, dbType);
+    }
+
+    private static string ToSqlLiteral(object value, global::SqlSugar.DbType dbType) => value switch
+    {
+        // MySQL 的 TEXT 列不接受裸 `DEFAULT 'x'`（1067）；表达式形式 `DEFAULT ('x')` 对 varchar/text 均合法。
+        string text when dbType is global::SqlSugar.DbType.MySql or global::SqlSugar.DbType.MySqlConnector
+            or global::SqlSugar.DbType.OceanBase
+            => $"('{text.Replace("'", "''", StringComparison.Ordinal)}')",
+        string text => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'",
+        char character => $"'{character}'",
+        // PostgreSQL 无整型布尔字面量；其余库用 1/0。
+        bool flag => dbType == global::SqlSugar.DbType.PostgreSQL
+            ? flag ? "true" : "false"
+            : flag ? "1" : "0",
+        DateTime dateTime => $"'{dateTime:yyyy-MM-dd HH:mm:ss}'",
+        DateTimeOffset offset => $"'{offset:yyyy-MM-dd HH:mm:ss}'",
+        Guid guid => $"'{guid}'",
+        byte[] => throw new NotSupportedException(
+            "SqlSugar Provider 暂不支持 byte[] 列的默认值字面量，请改用 HasDefaultValueSql。"),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => throw new NotSupportedException(
+            $"SqlSugar Provider 暂不支持该 CLR 类型的默认值字面量：{value.GetType().Name}（请改用 HasDefaultValueSql）。"),
+    };
 
     private static int? FindIntAnnotation(IReadOnlyProperty property, string[] names)
     {

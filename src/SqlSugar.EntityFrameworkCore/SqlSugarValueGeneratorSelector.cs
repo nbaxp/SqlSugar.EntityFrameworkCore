@@ -27,6 +27,16 @@ public sealed class SqlSugarValueGeneratorSelector : ValueGeneratorSelector
     /// <inheritdoc />
     protected override ValueGenerator? FindForType(IProperty property, ITypeBase typeBase, Type clrType)
     {
+        // 列默认值：数值 + 非主键 + 有数据库默认值 + OnAdd → 临时值生成器（IsTemporary 供插入路径判“未赋值”并回读）。
+        // 严格限定范围，避免波及 Guid / 自增主键的赋值与回写路径；非数值列没有临时生成器，走 null 判定。
+        if (property.ValueGenerated == ValueGenerated.OnAdd
+            && IsNumeric(clrType)
+            && !IsSingleColumnKey(property, typeBase)
+            && SqlSugarModelMapping.HasDatabaseDefault(property))
+        {
+            return _temporaryNumberFactory.Create(property, typeBase);
+        }
+
         if (property.ValueGenerated != ValueGenerated.Never && IsNumeric(clrType))
         {
             return IsSingleColumnKey(property, typeBase)

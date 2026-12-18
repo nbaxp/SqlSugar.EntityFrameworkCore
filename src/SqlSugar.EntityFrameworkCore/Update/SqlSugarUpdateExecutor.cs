@@ -79,10 +79,15 @@ internal sealed class SqlSugarUpdateExecutor
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
+        var defaultProperties = GetUnassignedDefaultProperties(entry);
+        var ignored = GetNullStringConvertedColumns(entry)
+            .Concat(defaultProperties.Select(property => property.Name))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var insertable = client.Insertable(entity);
-        if (GetNullStringConvertedColumns(entry) is { Length: > 0 } ignoredColumns)
+        if (ignored.Length > 0)
         {
-            insertable = insertable.IgnoreColumns(ignoredColumns);
+            insertable = insertable.IgnoreColumns(ignored);
         }
 
         int affected;
@@ -101,6 +106,7 @@ internal sealed class SqlSugarUpdateExecutor
         }
 
         CorrectEmptyGuidPrimaryKeys(client, entry, entity, emptyGuidKeys);
+        ApplyDatabaseDefaults<T>(client, entry, defaultProperties);
         ApplyConvertedValues<T>(client, entry);
         return affected;
     }
@@ -385,10 +391,15 @@ internal sealed class SqlSugarUpdateExecutor
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
+        var defaultProperties = GetUnassignedDefaultProperties(entry);
+        var ignored = GetNullStringConvertedColumns(entry)
+            .Concat(defaultProperties.Select(property => property.Name))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var insertable = client.Insertable(entity);
-        if (GetNullStringConvertedColumns(entry) is { Length: > 0 } ignoredColumns)
+        if (ignored.Length > 0)
         {
-            insertable = insertable.IgnoreColumns(ignoredColumns);
+            insertable = insertable.IgnoreColumns(ignored);
         }
 
         int affected;
@@ -407,6 +418,7 @@ internal sealed class SqlSugarUpdateExecutor
         }
 
         await CorrectEmptyGuidPrimaryKeysAsync(client, entry, entity, emptyGuidKeys, cancellationToken).ConfigureAwait(false);
+        await ApplyDatabaseDefaultsAsync<T>(client, entry, defaultProperties, cancellationToken).ConfigureAwait(false);
         await ApplyConvertedValuesAsync<T>(client, entry, cancellationToken).ConfigureAwait(false);
         return affected;
     }
@@ -514,6 +526,114 @@ internal sealed class SqlSugarUpdateExecutor
     /// <c>Operand type clash: bigint is incompatible with text</c>（SQLite/MySQL 宽松，故此前未暴露）。
     /// 列为可空、值为 null 时省略该列，结果仍是 NULL，语义不变。
     /// </remarks>
+    /// <summary>
+    /// 插入时因“未赋值”而必须省略的列（数据库默认值列）。判定信号：临时值标记（EF 已生成）、
+    /// null（非数值且无临时生成器），或 HasDefaultValue 数值列的值等于 CLR 哨兵值（0/false 等）。
+    /// 后果：对有数据库默认值的数值列，显式赋值 0/false 也会按“未赋值”处理、交给数据库默认值——
+    /// 这与 EF 自身语义一致（CLR 默认值即“未设置”），不是 bug。
+    /// </summary>
+    private static IProperty[] GetUnassignedDefaultProperties(IUpdateEntry entry)
+        => entry.EntityType.GetProperties()
+            .Where(property =>
+            {
+                if (property.PropertyInfo is null || !SqlSugarModelMapping.HasDatabaseDefault(property))
+                {
+                    return false;
+                }
+
+                // 临时值（ValueGeneratedOnAdd + 转换器）或 null（非数值）是确定信号。
+                if (entry.HasTemporaryValue(property) || entry.GetCurrentValue(property) is null)
+                {
+                    return true;
+                }
+
+                // HasDefaultValue(无 ValueGeneratedOnAdd) 的数值列：EF 用 CLR 哨兵值表示“未赋值”，
+                // 与 EF 语义一致——显式赋值 CLR 默认值也按未赋值处理（交给数据库默认值）。
+                var clrType = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+                if (!clrType.IsValueType)
+                {
+                    return false;
+                }
+
+                var sentinel = Activator.CreateInstance(clrType);
+                return Equals(entry.GetCurrentValue(property), sentinel);
+            })
+            .ToArray();
+
+    /// <summary>
+    /// 插入后回读数据库默认值：按主键（不含并发令牌）在同一 client 会话查询该行，写回 Current/Original
+    /// 并清临时标记，避免下次 SaveChanges 误判为修改。查不到行直接抛异常，不静默吞掉。
+    /// 仅对“被省略的默认列”调用，避免每条插入都多一条 SELECT。
+    /// </summary>
+    private static void ApplyDatabaseDefaults<T>(SqlSugarClient client, IUpdateEntry entry, IProperty[] defaultProperties)
+        where T : class, new()
+    {
+        if (defaultProperties.Length == 0)
+        {
+            return;
+        }
+
+        var row = client.Queryable<T>().First(BuildPrimaryKeyPredicate<T>(entry));
+        if (row is null)
+        {
+            throw new InvalidOperationException(
+                $"插入后回读默认值失败：按主键未查到 {entry.EntityType.DisplayName()} 的行。");
+        }
+
+        foreach (var property in defaultProperties)
+        {
+            if (property.PropertyInfo?.GetValue(row) is { } value)
+            {
+                SetDefaultValue(entry, property, value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 回写数据库默认值并同步 Original、清临时标记：
+    /// ValueGenerated != Never 走 EF 原生 SetStoreGeneratedValue（同时设 Current/Original 并清 IsTemporary）；
+    /// ValueGenerated == Never（如 HasDefaultValueSql 的字符串列）SetStoreGeneratedValue 会抛
+    /// “cannot be assigned a value generated by the database”，只能 Current/Original 双写——该类属性
+    /// EF 本身不会生成临时值，无临时标记可清。
+    /// </summary>
+    private static void SetDefaultValue(IUpdateEntry entry, IProperty property, object value)
+    {
+        if (property.ValueGenerated != ValueGenerated.Never)
+        {
+            entry.SetStoreGeneratedValue(property, value);
+            return;
+        }
+
+        var entryProperty = entry.ToEntityEntry().Property(property.Name);
+        entryProperty.CurrentValue = value;
+        entryProperty.OriginalValue = value;
+    }
+
+    private static async Task ApplyDatabaseDefaultsAsync<T>(
+        SqlSugarClient client, IUpdateEntry entry, IProperty[] defaultProperties, CancellationToken cancellationToken)
+        where T : class, new()
+    {
+        if (defaultProperties.Length == 0)
+        {
+            return;
+        }
+
+        var row = await client.Queryable<T>().FirstAsync(BuildPrimaryKeyPredicate<T>(entry), cancellationToken).ConfigureAwait(false);
+        if (row is null)
+        {
+            throw new InvalidOperationException(
+                $"插入后回读默认值失败：按主键未查到 {entry.EntityType.DisplayName()} 的行。");
+        }
+
+        foreach (var property in defaultProperties)
+        {
+            if (property.PropertyInfo?.GetValue(row) is { } value)
+            {
+                SetDefaultValue(entry, property, value);
+            }
+        }
+    }
+
     private static string[] GetNullStringConvertedColumns(IUpdateEntry entry)
     {
         List<string>? names = null;
@@ -582,6 +702,43 @@ internal sealed class SqlSugarUpdateExecutor
         return clrType == typeof(int) || clrType == typeof(long) || clrType == typeof(short) || clrType == typeof(byte)
             ? property
             : null;
+    }
+
+    /// <summary>
+    /// 插入后回读专用谓词：**只按主键**。不能复用 BuildPredicate（含并发令牌）——
+    /// 插入后并发令牌可能尚未回写，带上旧值会查不到行。
+    /// </summary>
+    private static Expression<Func<T, bool>> BuildPrimaryKeyPredicate<T>(IUpdateEntry entry)
+    {
+        var parameter = Expression.Parameter(typeof(T), "it");
+        Expression? body = null;
+        foreach (var property in entry.EntityType.FindPrimaryKey()?.Properties ?? [])
+        {
+            if (typeof(T).GetProperty(property.Name) is not { } propertyInfo)
+            {
+                continue;
+            }
+
+            var value = entry.GetCurrentValue(property);
+            Expression right = value is null
+                ? Expression.Constant(null, propertyInfo.PropertyType)
+                : propertyInfo.PropertyType == value.GetType()
+                    ? Expression.Constant(value, propertyInfo.PropertyType)
+                    : Expression.Convert(Expression.Constant(value), propertyInfo.PropertyType);
+            var equal = Expression.Equal(Expression.Property(parameter, propertyInfo), right);
+            body = body is null ? equal : Expression.AndAlso(body, equal);
+        }
+
+        // 不能退化成 `it => true`：影子主键（无 CLR 属性）或无主键时，First() 会取表里任意一行，
+        // 把别的行的默认值写回当前实体。显式失败优于静默写错。
+        if (body is null)
+        {
+            throw new NotSupportedException(
+                $"SqlSugar Provider 暂不支持“影子主键/无主键”实体在插入后回读数据库默认值："
+                + $"{entry.EntityType.DisplayName()} 的主键没有对应的 CLR 属性，无法构造回读谓词。");
+        }
+
+        return Expression.Lambda<Func<T, bool>>(body, parameter);
     }
 
     private static Expression<Func<T, bool>> BuildPredicate<T>(IUpdateEntry entry, bool useOriginalValues = true)

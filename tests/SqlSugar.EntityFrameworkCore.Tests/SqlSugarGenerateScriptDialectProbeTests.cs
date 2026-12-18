@@ -38,4 +38,20 @@ public class SqlSugarGenerateScriptDialectProbeTests
         Assert.Contains($"CREATE UNIQUE INDEX {indexName} ON {tableName} ({blogId}, {title})", script, StringComparison.Ordinal);
         Assert.Contains(foreignKeyAlter, script, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(DbType.PostgreSQL, "Host=localhost;Database=x;Username=x;Password=x", "DEFAULT 100", "DEFAULT 'db-default'")]
+    [InlineData(DbType.MySql, "Server=localhost;Database=x;Uid=x;Pwd=x", "DEFAULT 100", "DEFAULT ('db-default')")]
+    public void 建表脚本_列默认值按方言输出(DbType dbType, string connectionString, string numericDefault, string stringDefault)
+    {
+        var options = new DbContextOptionsBuilder<DefaultValueDbContext>()
+            .UseSqlSugar(connectionString, dbType)
+            .Options;
+
+        using var context = new DefaultValueDbContext(options);
+        var script = context.Database.GenerateCreateScript();
+
+        Assert.Contains(numericDefault, script, StringComparison.Ordinal);
+        Assert.Contains(stringDefault, script, StringComparison.Ordinal);
+    }
 }

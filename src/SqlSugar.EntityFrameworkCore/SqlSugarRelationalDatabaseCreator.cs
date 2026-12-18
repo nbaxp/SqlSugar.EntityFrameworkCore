@@ -150,7 +150,9 @@ public sealed class SqlSugarRelationalDatabaseCreator : IRelationalDatabaseCreat
         {
             var tableName = client.EntityMaintenance.GetTableName(entityType.ClrType);
             var clauses = inlineForeignKeys ? _databaseCreator.BuildForeignKeyClauses(client, entityType, tableName) : [];
-            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(client, entityType.ClrType, clauses) + ";");
+            var defaults = SqlSugarModelMapping.ComputeColumnDefaults(
+                _currentDbContext.Context.Model, entityType.ClrType, client.CurrentConnectionConfig.DbType);
+            script.AppendLine(SqlSugarDialect.BuildCreateTableSql(client, entityType.ClrType, clauses, defaults) + ";");
         }
 
         if (!inlineForeignKeys)

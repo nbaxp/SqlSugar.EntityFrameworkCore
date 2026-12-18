@@ -15,8 +15,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// </summary>
 public class SqlSugarDefaultValueTests
 {
-    /*
-    // [Fact]
+    [Fact]
     public void 默认值_落到建表DDL()
     {
         var (databasePath, options) = CreateDatabase();
@@ -26,16 +25,26 @@ public class SqlSugarDefaultValueTests
             Assert.NotNull(ddl);
             Assert.Contains("DEFAULT 100", ddl, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("DEFAULT 'db-default'", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("DEFAULT 1.5", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("DEFAULT 'X'", ddl, StringComparison.OrdinalIgnoreCase);
+            // 类型自身的括号完整保留，且 DEFAULT 跟在类型之后（不切进括号中间）。
+            Assert.Contains("decimal(18,2)", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("varchar(50)", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("decimal(18,2) NOT NULL DEFAULT 1.5", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("varchar(50) NULL DEFAULT 'X'", ddl, StringComparison.OrdinalIgnoreCase);
+            // DEFAULT 必须插在类型括号之后，不能切进 numeric(18,2) / varchar(50) 中间。
+            Assert.DoesNotContain("numeric(18 DEFAULT", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("varchar(50 DEFAULT", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("(18 DEFAULT 1.5,2)", ddl, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("(50 DEFAULT 'X')", ddl, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
             DeleteDatabase(databasePath);
         }
     }
-    */
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 默认值_插入未赋值_落库与实体均为数据库默认值()
     {
         var (databasePath, options) = CreateDatabase();
@@ -60,7 +69,33 @@ public class SqlSugarDefaultValueTests
             DeleteDatabase(databasePath);
         }
     }
-    */
+
+    [Fact]
+    public async Task 默认值_回读后再保存_不产生UPDATE且值不变()
+    {
+        var (databasePath, options) = CreateDatabase();
+        try
+        {
+            await using var context = new DefaultValueDbContext(options);
+
+            var item = new DefaultedItem { Title = "A" };
+            context.Items.Add(item);
+            Assert.Equal(1, await context.SaveChangesAsync());
+            Assert.Equal(100, item.Qty);
+            Assert.Equal("db-default", item.Note);
+
+            // 回读写回后必须同步 Current/Original 并清临时标记：
+            // 实体保持 Unchanged，再次 SaveChanges 不产生 UPDATE（affected=0）。
+            Assert.All(context.ChangeTracker.Entries(), entry => Assert.Equal(EntityState.Unchanged, entry.State));
+            Assert.Equal(0, await context.SaveChangesAsync());
+            Assert.Equal(100, item.Qty);
+            Assert.Equal("db-default", item.Note);
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
 
     [Fact]
     public async Task 默认值_显式赋值_按赋值落库()
@@ -83,8 +118,7 @@ public class SqlSugarDefaultValueTests
         }
     }
 
-    /*
-    // [Fact]
+    [Fact]
     public async Task 默认值_显式ValueGeneratedOnAdd_插入省略列并回读真实值()
     {
         var (databasePath, options) = CreateDatabase();
@@ -104,7 +138,6 @@ public class SqlSugarDefaultValueTests
             DeleteDatabase(databasePath);
         }
     }
-    */
 
     private static (string DatabasePath, DbContextOptions<DefaultValueDbContext> Options) CreateDatabase()
     {
@@ -154,6 +187,12 @@ public class DefaultedItem
 
     /// <summary><c>ValueGeneratedOnAdd + HasDefaultValue(7)</c>：EF 会分配临时值，插入必须省略该列。</summary>
     public int Stock { get; set; }
+
+    /// <summary>带精度的 decimal：验证 DEFAULT 不被插进 numeric(18,2) 的类型括号中间。</summary>
+    public decimal Amount { get; set; }
+
+    /// <summary>带长度的 string：验证 DEFAULT 不被插进 varchar(50) 的类型括号中间。</summary>
+    public string? Code { get; set; }
 }
 
 /// <summary>D4 用上下文。</summary>
@@ -167,5 +206,7 @@ public sealed class DefaultValueDbContext(DbContextOptions<DefaultValueDbContext
             builder.Property(item => item.Qty).HasDefaultValue(100);
             builder.Property(item => item.Note).HasDefaultValueSql("'db-default'");
             builder.Property(item => item.Stock).ValueGeneratedOnAdd().HasDefaultValue(7);
+            builder.Property(item => item.Amount).HasPrecision(18, 2).HasDefaultValue(1.5m);
+            builder.Property(item => item.Code).HasMaxLength(50).HasDefaultValue("X");
         });
 }

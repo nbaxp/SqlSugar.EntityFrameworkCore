@@ -214,7 +214,9 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
             }
 
             var clauses = BuildForeignKeyClauses(client, entityType, tableName);
-            var sql = SqlSugarDialect.BuildSqliteCreateTableSql(client, entityType.ClrType, clauses);
+            var defaults = SqlSugarModelMapping.ComputeColumnDefaults(
+                _currentDbContext.Context.Model, entityType.ClrType, client.CurrentConnectionConfig.DbType);
+            var sql = SqlSugarDialect.BuildSqliteCreateTableSql(client, entityType.ClrType, clauses, defaults);
             client.Ado.ExecuteCommand(sql);
         }
     }
