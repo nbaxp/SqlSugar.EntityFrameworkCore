@@ -130,7 +130,7 @@ internal sealed class SqlSugarModelMapping
                 // 列属性：可空性 / 显式列类型 / 长度
                 mapping.AddColumnFacet(mapping._nullables, entityType, tableName, property.Name, property.IsNullable);
                 // Doris 要求 AUTO_INCREMENT 列必须是 BIGINT；CLR 的 int/short/byte 自增主键一律映射为 bigint。
-                var dorisAutoIncrement = mapping._dbType == global::SqlSugar.DbType.Doris
+                var dorisAutoIncrement = SqlSugarDialect.RequiresBigIntIdentity(mapping._dbType)
                     && IsStoreGeneratedIdentity(entityType, property)
                     && SqlSugarDialect.IsNarrowInteger(property.ClrType);
                 // 显式列类型优先：已设 DataType 就不再设 Length，否则 SqlSugar 会叠加成 varchar(256)(256)
@@ -232,8 +232,7 @@ internal sealed class SqlSugarModelMapping
             {
                 // MySQL 的 TEXT/BLOB 列不支持普通 `DEFAULT 'x'`，须写成表达式 `DEFAULT ('x')`；
                 // 对字符串字面量统一加括号（varchar 也接受该写法），HasDefaultValueSql 的原始 SQL 同样处理。
-                if (dbType is global::SqlSugar.DbType.MySql or global::SqlSugar.DbType.MySqlConnector
-                    or global::SqlSugar.DbType.OceanBase
+                if (SqlSugarDialect.RequiresParenthesizedStringDefault(dbType)
                     && literal.StartsWith('\'') && literal.EndsWith('\''))
                 {
                     literal = $"({literal})";
@@ -389,13 +388,12 @@ internal sealed class SqlSugarModelMapping
     private static string ToSqlLiteral(object value, global::SqlSugar.DbType dbType) => value switch
     {
         // MySQL 的 TEXT 列不接受裸 `DEFAULT 'x'`（1067）；表达式形式 `DEFAULT ('x')` 对 varchar/text 均合法。
-        string text when dbType is global::SqlSugar.DbType.MySql or global::SqlSugar.DbType.MySqlConnector
-            or global::SqlSugar.DbType.OceanBase
+        string text when SqlSugarDialect.RequiresParenthesizedStringDefault(dbType)
             => $"('{text.Replace("'", "''", StringComparison.Ordinal)}')",
         string text => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'",
         char character => $"'{character}'",
         // PostgreSQL 无整型布尔字面量；其余库用 1/0。
-        bool flag => dbType == global::SqlSugar.DbType.PostgreSQL
+        bool flag => SqlSugarDialect.UsesBooleanLiteral(dbType)
             ? flag ? "true" : "false"
             : flag ? "1" : "0",
         DateTime dateTime => $"'{dateTime:yyyy-MM-dd HH:mm:ss}'",

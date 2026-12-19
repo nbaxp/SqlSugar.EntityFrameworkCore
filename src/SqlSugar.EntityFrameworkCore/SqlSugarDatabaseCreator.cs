@@ -85,7 +85,8 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
         var createDatabaseSql = string.IsNullOrEmpty(databaseName)
             ? null
             : SqlSugarDialect.CreateDatabaseSql(dbType, SqlSugarDialect.QuoteIdentifier(databaseName, dbType));
-        if (createDatabaseSql is not null)
+        if (createDatabaseSql is not null
+            && SqlSugarDialect.DatabaseExistsQuery(dbType) is { } databaseExists)
         {
             // 先连到“不带库名”的服务器，确认库不存在再建（ConSqlSugar 的 CreateDatabase 同思路）。
             using var adminClient = new SqlSugarClient(new ConnectionConfig
@@ -95,8 +96,8 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
                 IsAutoCloseConnection = true,
             });
             var exists = adminClient.Ado.GetInt(
-                "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = @p0",
-                new SugarParameter("@p0", databaseName)) > 0;
+                databaseExists.Sql,
+                new SugarParameter(databaseExists.ParameterName, databaseName)) > 0;
             if (!exists)
             {
                 adminClient.Ado.ExecuteCommand(createDatabaseSql);
@@ -287,9 +288,10 @@ public sealed class SqlSugarDatabaseCreator : IDatabaseCreator
     {
         DeleteBehavior.Cascade => " ON DELETE CASCADE",
         // Oracle 不支持 RESTRICT/NO ACTION（写了就报 ORA-02000 缺 CASCADE）——不写即是 NO ACTION 语义。
-        DeleteBehavior.Restrict or DeleteBehavior.NoAction => dbType == global::SqlSugar.DbType.Oracle
-            ? string.Empty
-            : foreignKey.DeleteBehavior == DeleteBehavior.Restrict ? " ON DELETE RESTRICT" : " ON DELETE NO ACTION",
+        DeleteBehavior.Restrict or DeleteBehavior.NoAction =>
+            SqlSugarDialect.SupportsRestrictAndNoActionDeleteClause(dbType)
+                ? foreignKey.DeleteBehavior == DeleteBehavior.Restrict ? " ON DELETE RESTRICT" : " ON DELETE NO ACTION"
+                : string.Empty,
         DeleteBehavior.SetNull => foreignKey.Properties.Any(property => !property.IsNullable)
             ? throw new NotSupportedException($"SetNull 但外键列不可空：{entityType.ClrType.Name}.{string.Join(',', foreignKey.Properties.Select(property => property.Name))}。")
             : " ON DELETE SET NULL",

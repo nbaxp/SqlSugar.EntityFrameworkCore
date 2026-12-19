@@ -1,43 +1,85 @@
 #!/usr/bin/env bash
-# 真实三方数据库测试入口：先启动 compose 中的 MySQL / PostgreSQL，再跑全量 dotnet test。
-# SQLite 用例使用临时文件；MySQL/PG/人大金仓用例连接 compose 服务并在结束后清理随机库。
-# 达梦/人大金仓/openGauss/Doris/SQL Server/Oracle 为可选矩阵，分别由 WTA_TEST_DM / WTA_TEST_KINGBASE / WTA_TEST_OPENGAUSS / WTA_TEST_DORIS / WTA_TEST_SQLSERVER / WTA_TEST_ORACLE 启用。
+# 真实三方数据库测试入口：按库串行执行；每批只启一个 compose 服务，跑该 DbType 的多库用例后停止。
+# 非多库用例与官方规格测试只跑一次；SQLite 不需要容器，其余库按 DbType 逐库启停。
+# 默认覆盖 SQLite / MySQL / PostgreSQL；可选库由 WTA_TEST_DM / WTA_TEST_KINGBASE / WTA_TEST_OPENGAUSS /
+# WTA_TEST_DORIS / WTA_TEST_SQLSERVER / WTA_TEST_ORACLE 启用；WTA_TEST_ALL_OPTIONAL=1 一次性覆盖全部可选库。
 set -euo pipefail
 cd "$(dirname "$0")"
 
-services=(mysql postgres)
-if [[ "${WTA_TEST_DM:-0}" == "1" ]]; then
-  services+=(dameng)
+databases=(Sqlite MySql PostgreSQL)
+if [[ "${WTA_TEST_ALL_OPTIONAL:-0}" == "1" ]]; then
+  databases+=(Dm Kdbndp OpenGauss Doris SqlServer Oracle)
+else
+  if [[ "${WTA_TEST_DM:-0}" == "1" ]]; then
+    databases+=(Dm)
+  fi
+  if [[ "${WTA_TEST_KINGBASE:-0}" == "1" ]]; then
+    databases+=(Kdbndp)
+  fi
+  if [[ "${WTA_TEST_OPENGAUSS:-0}" == "1" ]]; then
+    databases+=(OpenGauss)
+  fi
+  if [[ "${WTA_TEST_DORIS:-0}" == "1" ]]; then
+    databases+=(Doris)
+  fi
+  if [[ "${WTA_TEST_SQLSERVER:-0}" == "1" ]]; then
+    databases+=(SqlServer)
+  fi
+  if [[ "${WTA_TEST_ORACLE:-0}" == "1" ]]; then
+    databases+=(Oracle)
+  fi
 fi
-if [[ "${WTA_TEST_KINGBASE:-0}" == "1" ]]; then
-  services+=(kingbase)
-fi
-if [[ "${WTA_TEST_OPENGAUSS:-0}" == "1" ]]; then
-  services+=(opengauss)
-fi
-if [[ "${WTA_TEST_DORIS:-0}" == "1" ]]; then
-  services+=(doris)
-fi
-if [[ "${WTA_TEST_SQLSERVER:-0}" == "1" ]]; then
-  services+=(sqlserver)
-fi
-if [[ "${WTA_TEST_ORACLE:-0}" == "1" ]]; then
-  services+=(oracle)
-fi
+
+service_for() {
+  case "$1" in
+    Sqlite) printf '' ;;
+    MySql) printf 'mysql' ;;
+    PostgreSQL) printf 'postgres' ;;
+    Dm) printf 'dameng' ;;
+    Kdbndp) printf 'kingbase' ;;
+    OpenGauss) printf 'opengauss' ;;
+    Doris) printf 'doris' ;;
+    SqlServer) printf 'sqlserver' ;;
+    Oracle) printf 'oracle' ;;
+    *) printf 'unknown' ;;
+  esac
+}
 
 initial_running="$(docker compose ps --status running --services | tr -d '\r')"
-docker compose up -d --wait --build "${services[@]}"
+current_service=""
+service_started_by_us=0
 
 cleanup() {
-  current_running="$(docker compose ps --status running --services | tr -d '\r')"
-  for service in "${services[@]}"; do
-    if ! printf '%s\n' "$initial_running" | grep -qx "$service" \
-      && printf '%s\n' "$current_running" | grep -qx "$service"; then
-      docker compose stop "$service"
-    fi
-  done
+  if [[ "$service_started_by_us" == "1" && -n "$current_service" ]]; then
+    docker compose stop "$current_service"
+  fi
 }
 trap cleanup EXIT
 
-export WTA_TEST_ALL_DB=1
-dotnet test "$@"
+unset WTA_TEST_DBTYPE
+unset WTA_TEST_ALL_DB
+dotnet test --filter 'FullyQualifiedName!~SqlSugarMultiDatabaseTests' "$@"
+
+for db in "${databases[@]}"; do
+  service="$(service_for "$db")"
+  current_service="$service"
+  service_started_by_us=0
+
+  if [[ -n "$service" ]]; then
+    if ! printf '%s\n' "$initial_running" | grep -qx "$service"; then
+      service_started_by_us=1
+    fi
+    docker compose up -d --wait --build "$service"
+  fi
+
+  # 单库批次只跑自建测试工程：SpecificationTests 在该过滤下零测试会返回 MTP 退出码 8。
+  WTA_TEST_DBTYPE="$db" dotnet test \
+    --project tests/SqlSugar.EntityFrameworkCore.Tests/SqlSugar.EntityFrameworkCore.Tests.csproj \
+    --filter 'FullyQualifiedName~SqlSugarMultiDatabaseTests' "$@"
+
+  if [[ "$service_started_by_us" == "1" ]]; then
+    docker compose stop "$service"
+  fi
+  current_service=""
+  service_started_by_us=0
+done

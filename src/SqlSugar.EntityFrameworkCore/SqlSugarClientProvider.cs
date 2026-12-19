@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 
@@ -73,44 +71,25 @@ public sealed class SqlSugarClientProvider : IDisposable
             // ConfigId 进 SqlSugar 全局 EntityInfo 缓存 key：按 DbContext 类型 + 数据库类型分区，
             // 同一 CLR 实体类型在不同上下文或不同数据库（列类型/方言不同）不再互相覆盖。
             ConfigId = $"{_currentDbContext.Context.GetType().Name}_{extension.DbType}",
-            ConnectionString = EnsureForeignKeyEnforcement(extension),
+            ConnectionString = SqlSugarDialect.EnsureForeignKeyEnforcement(
+                extension.DbType,
+                extension.ConnectionString ?? string.Empty,
+                extension.Connection),
             DbType = extension.DbType,
             IsAutoCloseConnection = extension.Connection is null
                                     && extension.IsAutoCloseConnection
                                     && !SqlSugarDialect.RequiresSqlTransactionStatements(extension.DbType),
             ConfigureExternalServices = externalServices,
-            // 模型里**所有**枚举都走字符串值转换时，让 SqlSugar 自己按字符串写入/读取/绑定参数：
-            // 否则它按属性类型把枚举强转成数字，插入就必须“先写原值、再补一条 UPDATE 写字符串”（且严格库会因类型不符报错）。
-            // 见 SqlSugarUpdateExecutor：只有 DateTime→UTC 这类 SqlSugar 不认的转换才需事后补写。
-            MoreSettings = new ConnMoreSettings
-            {
-                TableEnumIsString = SqlSugarValueConversion.AllEnumsMapToString(_currentDbContext.Context.Model)
-            }
+            MoreSettings = new ConnMoreSettings()
         });
 
-        // 达梦/人大金仓默认把表名自动转大写，与 EF 模型里的 quoted 小写表名不一致 → 只针对这两家关闭自动大写。
-        if (extension.DbType is global::SqlSugar.DbType.Dm or global::SqlSugar.DbType.Kdbndp)
-        {
-            client.CurrentConnectionConfig.MoreSettings!.IsAutoToUpper = false;
-        }
-
-        // 人大金仓官方建议 R6 Oracle 模式；SqlSugar 需显式匹配，否则系统表/DDL 会错配。
-        if (extension.DbType == global::SqlSugar.DbType.Kdbndp)
-        {
-            client.CurrentConnectionConfig.MoreSettings!.DatabaseModel = global::SqlSugar.DbType.Oracle;
-        }
-
-        // GaussDB/openGauss 用 Npgsql 连接时，SqlSugar 默认发出的 nvarchar 类型服务端不认，需禁用。
-        if (extension.DbType is global::SqlSugar.DbType.GaussDB or global::SqlSugar.DbType.OpenGauss)
-        {
-            client.CurrentConnectionConfig.MoreSettings!.DisableNvarchar = true;
-        }
-
-        // Doris 不认 nvarchar 类型，需禁用。
-        if (extension.DbType == global::SqlSugar.DbType.Doris)
-        {
-            client.CurrentConnectionConfig.MoreSettings!.DisableNvarchar = true;
-        }
+        // 模型里**所有**枚举都走字符串值转换时，让 SqlSugar 自己按字符串写入/读取/绑定参数：
+        // 否则它按属性类型把枚举强转成数字，插入就必须“先写原值、再补一条 UPDATE 写字符串”（且严格库会因类型不符报错）。
+        // 见 SqlSugarUpdateExecutor：只有 DateTime→UTC 这类 SqlSugar 不认的转换才需事后补写。
+        SqlSugarDialect.ConfigureSqlSugarClient(
+            client,
+            extension.DbType,
+            SqlSugarValueConversion.AllEnumsMapToString(_currentDbContext.Context.Model));
 
         // 采用外部连接（与 ADO.NET 共用）：连接由调用方持有/开关，Provider 不自动关闭。
         _usesExternalConnection = extension.Connection is not null;
@@ -121,66 +100,7 @@ public sealed class SqlSugarClientProvider : IDisposable
 
         WireSqlLogging(client, options);
 
-        // Oracle 的绑定变量名有硬限制（≤30 字符、不能是保留字、不能以数字开头），
-        // 而 SqlSugar 用“列名”当参数名（如 `:Key` 撞保留字）→ ORA-01745。执行前统一改名为 `:p0/:p1/…` 并同步改写 SQL。
-        if (extension.DbType == global::SqlSugar.DbType.Oracle)
-        {
-            client.Aop.OnExecutingChangeSql = (sql, parameters) =>
-            {
-                if (parameters is null || parameters.Length == 0)
-                {
-                    return new KeyValuePair<string, SugarParameter[]>(sql, parameters!);
-                }
-
-                for (var index = 0; index < parameters.Length; index++)
-                {
-                    var original = parameters[index].ParameterName;
-                    if (string.IsNullOrEmpty(original))
-                    {
-                        continue;
-                    }
-
-                    // 按参数**自身的前缀**（可能是 : 或 @）改名，并确认 SQL 里确实存在这个名字（否则不动，避免名字与 SQL 失配）。
-                    var prefix = char.IsLetterOrDigit(original[0]) ? string.Empty : original[..1];
-                    var safeName = $"{prefix}p{index}";
-                    var pattern = $@"(?<![\w]){Regex.Escape(original)}(?![\w])";
-                    if (original == safeName || !Regex.IsMatch(sql, pattern))
-                    {
-                        continue;
-                    }
-
-                    parameters[index].ParameterName = safeName;
-                    sql = Regex.Replace(sql, pattern, safeName);
-                }
-
-                return new KeyValuePair<string, SugarParameter[]>(sql, parameters);
-            };
-        }
-
         return client;
-    }
-
-    /// <summary>SQLite 默认**不强制**外键（需每个连接开 <c>foreign_keys</c>）：外部连接直接下 pragma；自建连接在连接串加 <c>Foreign Keys=True</c>（Microsoft.Data.Sqlite 在每次打开时应用）。</summary>
-    private static string EnsureForeignKeyEnforcement(SqlSugarOptionsExtension extension)
-    {
-        var connectionString = extension.ConnectionString ?? string.Empty;
-
-        if (!SqlSugarDialect.RequiresForeignKeyEnforcement(extension.DbType))
-        {
-            return connectionString;
-        }
-
-        if (extension.Connection is Microsoft.Data.Sqlite.SqliteConnection sqlite)
-        {
-            using var command = sqlite.CreateCommand();
-            command.CommandText = SqlSugarDialect.SqliteForeignKeyPragma;
-            command.ExecuteNonQuery();
-            return connectionString;
-        }
-
-        return connectionString.Contains(SqlSugarDialect.SqliteForeignKeysToken, StringComparison.OrdinalIgnoreCase)
-            ? connectionString
-            : connectionString.TrimEnd(';') + $";{SqlSugarDialect.SqliteForeignKeysToken}=True";
     }
 
     /// <summary>

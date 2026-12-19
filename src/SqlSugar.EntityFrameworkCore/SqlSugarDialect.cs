@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 using SqlSugar;
 
@@ -15,6 +17,69 @@ internal static class SqlSugarDialect
     /// <summary>取 SqlSugar 的标识符翻译器（内部类型强转集中于此，与建表/DDL 复用同一实例）。</summary>
     public static ISqlBuilder GetSqlBuilder(SqlSugarClient client)
         => ((DbMaintenanceProvider)client.DbMaintenance).SqlBuilder;
+
+    /// <summary>按方言配置 SqlSugar 客户端：<c>MoreSettings</c> 差异与 Oracle 绑定参数重写集中于此。</summary>
+    public static void ConfigureSqlSugarClient(SqlSugarClient client, global::SqlSugar.DbType dbType, bool allEnumsMapToString)
+    {
+        var settings = client.CurrentConnectionConfig.MoreSettings!;
+        settings.TableEnumIsString = allEnumsMapToString;
+
+        // 达梦/人大金仓默认把表名自动转大写，与 EF 模型里的 quoted 小写表名不一致。
+        if (dbType is global::SqlSugar.DbType.Dm or global::SqlSugar.DbType.Kdbndp)
+        {
+            settings.IsAutoToUpper = false;
+        }
+
+        // 人大金仓官方建议 R6 Oracle 模式；SqlSugar 需显式匹配，否则系统表/DDL 会错配。
+        if (dbType == global::SqlSugar.DbType.Kdbndp)
+        {
+            settings.DatabaseModel = global::SqlSugar.DbType.Oracle;
+        }
+
+        // GaussDB/openGauss 走 Npgsql、Doris 走 MySQL 协议，两家都不认 nvarchar。
+        if (dbType is global::SqlSugar.DbType.GaussDB or global::SqlSugar.DbType.OpenGauss or global::SqlSugar.DbType.Doris)
+        {
+            settings.DisableNvarchar = true;
+        }
+
+        // Oracle 的绑定变量名有硬限制（≤30 字符、不能是保留字、不能以数字开头），
+        // 而 SqlSugar 用“列名”当参数名（如 :Key 撞保留字）→ ORA-01745。执行前统一改名为 :p0/:p1/… 并同步改写 SQL。
+        if (dbType == global::SqlSugar.DbType.Oracle)
+        {
+            client.Aop.OnExecutingChangeSql = RewriteOracleBindParameters;
+        }
+    }
+
+    internal static KeyValuePair<string, SugarParameter[]> RewriteOracleBindParameters(string sql, SugarParameter[] parameters)
+    {
+        if (parameters is null || parameters.Length == 0)
+        {
+            return new KeyValuePair<string, SugarParameter[]>(sql, parameters!);
+        }
+
+        for (var index = 0; index < parameters.Length; index++)
+        {
+            var original = parameters[index].ParameterName;
+            if (string.IsNullOrEmpty(original))
+            {
+                continue;
+            }
+
+            // 按参数**自身的前缀**（可能是 : 或 @）改名，并确认 SQL 里确实存在这个名字（否则不动，避免名字与 SQL 失配）。
+            var prefix = char.IsLetterOrDigit(original[0]) ? string.Empty : original[..1];
+            var safeName = $"{prefix}p{index}";
+            var pattern = $@"(?<![\w]){Regex.Escape(original)}(?![\w])";
+            if (original == safeName || !Regex.IsMatch(sql, pattern))
+            {
+                continue;
+            }
+
+            parameters[index].ParameterName = safeName;
+            sql = Regex.Replace(sql, pattern, safeName);
+        }
+
+        return new KeyValuePair<string, SugarParameter[]>(sql, parameters);
+    }
 
     /// <summary>标识符引号（与 SqlSugar 各家 Builder 一致：MySql 反引号，SqlServer 方括号，其余双引号）。</summary>
     public static string QuoteIdentifier(string name, global::SqlSugar.DbType dbType) => dbType switch
@@ -33,6 +98,10 @@ internal static class SqlSugarDialect
 
     /// <summary>Doris 既不支持 LAST_INSERT_ID，MySqlConnector 也读不到 OK 包里的 insert id，需由客户端生成主键。</summary>
     public static bool NeedsClientGeneratedIdentity(global::SqlSugar.DbType dbType)
+        => dbType == global::SqlSugar.DbType.Doris;
+
+    /// <summary>是否需要把窄整型自增主键升宽为 bigint（Doris 的 AUTO_INCREMENT 只接受 BIGINT）。</summary>
+    public static bool RequiresBigIntIdentity(global::SqlSugar.DbType dbType)
         => dbType == global::SqlSugar.DbType.Doris;
 
     /// <summary>
@@ -138,15 +207,37 @@ internal static class SqlSugarDialect
     public static bool SupportsAlterTableAddForeignKey(global::SqlSugar.DbType dbType)
         => dbType != global::SqlSugar.DbType.Sqlite;
 
-    /// <summary>是否需要为连接开启外键强制（仅 SQLite 默认关闭）。</summary>
-    public static bool RequiresForeignKeyEnforcement(global::SqlSugar.DbType dbType)
-        => dbType == global::SqlSugar.DbType.Sqlite;
+    /// <summary>是否支持写 <c>ON DELETE RESTRICT/NO ACTION</c>（Oracle 不支持，写了报 ORA-02000）。</summary>
+    public static bool SupportsRestrictAndNoActionDeleteClause(global::SqlSugar.DbType dbType)
+        => dbType != global::SqlSugar.DbType.Oracle;
 
-    /// <summary>SQLite 连接级开启外键强制的 pragma。</summary>
-    public const string SqliteForeignKeyPragma = "PRAGMA foreign_keys = ON";
+    private const string SqliteForeignKeyPragma = "PRAGMA foreign_keys = ON";
 
-    /// <summary>SQLite 连接串中开启外键的键名（Microsoft.Data.Sqlite 每次打开时应用）。</summary>
-    public const string SqliteForeignKeysToken = "Foreign Keys";
+    private const string SqliteForeignKeysToken = "Foreign Keys";
+
+    /// <summary>按方言处理外键强制：外部 SQLite 连接直接下 pragma；自建连接在连接串加 <c>Foreign Keys=True</c>。</summary>
+    public static string EnsureForeignKeyEnforcement(
+        global::SqlSugar.DbType dbType,
+        string connectionString,
+        DbConnection? connection)
+    {
+        if (dbType != global::SqlSugar.DbType.Sqlite)
+        {
+            return connectionString;
+        }
+
+        if (connection is Microsoft.Data.Sqlite.SqliteConnection sqlite)
+        {
+            using var command = sqlite.CreateCommand();
+            command.CommandText = SqliteForeignKeyPragma;
+            command.ExecuteNonQuery();
+            return connectionString;
+        }
+
+        return connectionString.Contains(SqliteForeignKeysToken, StringComparison.OrdinalIgnoreCase)
+            ? connectionString
+            : connectionString.TrimEnd(';') + $";{SqliteForeignKeysToken}=True";
+    }
 
     /// <summary>
     /// 服务型库的建库 SQL（MySQL 用）。SqlSugar 的 MySQL 建库模板硬编码 <c>utf8 COLLATE utf8_general_ci</c>，
@@ -158,6 +249,27 @@ internal static class SqlSugarDialect
         global::SqlSugar.DbType.MySql => $"CREATE DATABASE {quotedDatabaseName} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
         _ => null,
     };
+
+    private const string DatabaseExistsParameterName = "@p0";
+
+    /// <summary>显式建库前查询库是否存在的 SQL 与参数名（仅 MySQL；其余库交给 SqlSugar 的幂等建库路径）。</summary>
+    public static (string Sql, string ParameterName)? DatabaseExistsQuery(global::SqlSugar.DbType dbType) => dbType switch
+    {
+        global::SqlSugar.DbType.MySql => (
+            $"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = {DatabaseExistsParameterName}",
+            DatabaseExistsParameterName),
+        _ => null,
+    };
+
+    /// <summary>MySQL 系的 TEXT/BLOB 不接受裸 <c>DEFAULT 'x'</c>，字符串字面量须写成表达式 <c>DEFAULT ('x')</c>。</summary>
+    public static bool RequiresParenthesizedStringDefault(global::SqlSugar.DbType dbType)
+        => dbType is global::SqlSugar.DbType.MySql
+           or global::SqlSugar.DbType.MySqlConnector
+           or global::SqlSugar.DbType.OceanBase;
+
+    /// <summary>是否使用 <c>true/false</c> 布尔字面量（PostgreSQL）；其余库用 1/0。</summary>
+    public static bool UsesBooleanLiteral(global::SqlSugar.DbType dbType)
+        => dbType == global::SqlSugar.DbType.PostgreSQL;
 
     /// <summary>从连接串里去掉库名（<c>Database=</c>/<c>Initial Catalog=</c>）——建库前需先连到“服务器”而非“库”。</summary>
     public static string StripDatabase(string connectionString)

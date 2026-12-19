@@ -37,6 +37,9 @@ services.AddDbContext<AppDbContext>(options =>
 > 2. 下推类改动必须有可判别断言：SQL 形状或变更跟踪，不能只断言结果。
 > 3. 新增能力必须在本文《能力 ↔ 测试对照表》登记；按能力名 grep 不算覆盖证据。
 > 4. 改动后执行 `dotnet format`、build、仓库根 `dotnet test` 和 sample；提交前跑全量矩阵（默认 SQLite 331 / 全量 335）。
+> 5. 包版本统一登记在 `Directory.Packages.props`，不随手在 csproj 写版本号。
+> 6. 数据库特定代码只允许出现在 `SqlSugarDialect`；用 `grep DbType.`、方言 SQL（`sqlite_master` / `PRAGMA` / 引号字面量）确认没有漏出方言文件。
+> 7. 第 6 条例外：provider 名解析、`DatabaseType` 配置字段、对外枚举映射。
 
 > **文档范围**：本文只描述当前实现（实现边界 / 能力矩阵 / 已知限制 / 待办）。接入点替换 `IQueryCompiler`（EF 内部 API，需抑制 `EF1001`，不承诺跨版本兼容），SQL 生成与结果物化交给 SqlSugar；早期《原始规划》已移除。
 
@@ -70,7 +73,8 @@ services.AddDbContext<AppDbContext>(options =>
 # 均从仓库根目录执行
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
 dotnet test                                                       # 默认：SQLite（自建 328 + 官方 3 = 331）
-bash run-tests-all-databases.sh                                   # 全量：先启 compose，WTA_TEST_ALL_DB=1，自建 332 + 官方 3 = 335
+bash run-tests-all-databases.sh                                   # 全量：按库串行启停 compose，自建 332 + 官方 3 = 335
+WTA_TEST_ALL_OPTIONAL=1 bash run-tests-all-databases.sh           # 全部可选库：按库串行，自建 344 + 官方 3 = 347
 WTA_TEST_DM=1 bash run-tests-all-databases.sh                    # 可选：本地构建达梦镜像并额外启动，自建 334 + 官方 3 = 337
 docker load -i KingbaseES_*_Docker.tar                           # 首次：导入金仓官方 Docker 镜像
 WTA_TEST_KINGBASE=1 bash run-tests-all-databases.sh              # 可选：自建 334 + 官方 3 = 337
@@ -82,7 +86,7 @@ WTA_TEST_ORACLE=1 bash run-tests-all-databases.sh                # 可选：Orac
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 ```
 
-SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本真连 SQLite / MySQL / PostgreSQL。达梦为可选矩阵：`WTA_TEST_DM=1` 时额外启动 compose 中的 dameng 服务，跑 2 条真连用例；默认与 CI 全量计数不变。镜像由 `docker/dameng/Dockerfile` 从达梦官方 zip 本地构建，标签为 `20261104-r1`，用户与路径参照官方社区教程，不推公开仓库；数据/归档使用容器层临时目录（不声明数据卷，容器重建即重置），口令通过 `DM_SYSDBA_PWD`/`DM_SYSAUDITOR_PWD` 注入（本地默认 `Sysdba001`），正式部署仍需达梦正式 license。已实测默认 331/331、全量 335/335、达梦可选矩阵 337/337、达梦+人大金仓双矩阵 339/339、openGauss / SQL Server / Oracle 可选矩阵 337/337，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
+SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本按库串行执行，每批只启动一个 compose 服务，通过 `WTA_TEST_DBTYPE` 只跑该库的 2 条真连用例，非多库用例与官方规格测试只跑一次；默认覆盖 SQLite / MySQL / PostgreSQL。达梦为可选矩阵：`WTA_TEST_DM=1` 时额外启动 compose 中的 dameng 服务，跑 2 条真连用例；默认与 CI 全量计数不变。镜像由 `docker/dameng/Dockerfile` 从达梦官方 zip 本地构建，标签为 `20261104-r1`，用户与路径参照官方社区教程，不推公开仓库；数据/归档使用容器层临时目录（不声明数据卷，容器重建即重置），口令通过 `DM_SYSDBA_PWD`/`DM_SYSAUDITOR_PWD` 注入（本地默认 `Sysdba001`），正式部署仍需达梦正式 license。已实测默认 331/331、全量 335/335、达梦可选矩阵 337/337、达梦+人大金仓双矩阵 339/339、openGauss / SQL Server / Oracle 可选矩阵 337/337、全部可选库串行矩阵 347/347，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
 
 人大金仓为可选矩阵：先手动 `docker load -i KingbaseES_V009R002C017B0006_x86_64_Docker.tar` 导入官方镜像 `kingbase_v009r002c017b0006_single_x86_64:v1`，`WTA_TEST_KINGBASE=1` 时 compose 直接引用该镜像并额外跑 2 条真连用例，同时断言 `show database_mode` 为 `oracle`；默认与 CI 全量计数不变。Provider 固定 `MoreSettings.DatabaseModel=DbType.Oracle` 并关闭 `IsAutoToUpper`，调用方需安装 `SqlSugarCore.Kdbndp`。数据使用容器层临时目录（不声明数据卷，容器重建即重置）；compose 默认使用镜像内置 license，可选外挂 `docker/kingbase/license.dat` 的配置已注释，启用时 license 必须与镜像版本匹配，否则报 `productVersion check failed`。该 license 文件已被 `.gitignore` 忽略，当前 C17 镜像已实测 Kingbase 可选矩阵 337/337、达梦+人大金仓双矩阵 339/339。
 

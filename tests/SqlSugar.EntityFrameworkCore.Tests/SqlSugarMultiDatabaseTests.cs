@@ -9,6 +9,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 /// <summary>
 /// 真连数据库的同一组用例：每个 DbType 独立建库、执行相同语义、结束时清库。
 /// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 追加达梦；WTA_TEST_KINGBASE=1 追加人大金仓；WTA_TEST_OPENGAUSS=1 追加 openGauss；WTA_TEST_DORIS=1 追加 Doris；WTA_TEST_SQLSERVER=1 追加 SQL Server；WTA_TEST_ORACLE=1 追加 Oracle。
+/// WTA_TEST_DBTYPE 指定单个 DbType 时只生成该库的用例，供串行脚本逐库执行；默认行为不变。
 /// </summary>
 public class SqlSugarMultiDatabaseTests
 {
@@ -17,6 +18,17 @@ public class SqlSugarMultiDatabaseTests
         get
         {
             var data = new TheoryData<DbType>();
+            if (Environment.GetEnvironmentVariable("WTA_TEST_DBTYPE") is { Length: > 0 } single)
+            {
+                if (!Enum.TryParse(single, ignoreCase: true, out DbType dbType) || !Enum.IsDefined(dbType))
+                {
+                    throw new InvalidOperationException($"WTA_TEST_DBTYPE 不是有效的 DbType：{single}");
+                }
+
+                data.Add(dbType);
+                return data;
+            }
+
             data.Add(DbType.Sqlite);
             if (Environment.GetEnvironmentVariable("WTA_TEST_ALL_DB") == "1")
             {
