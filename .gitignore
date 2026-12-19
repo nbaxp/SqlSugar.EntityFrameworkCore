@@ -25,3 +25,10 @@ artifacts/
 # 临时文件与日志
 .temp_*
 *.log
+
+# 人大金仓/达梦本地测试授权（不得提交）
+docker/kingbase/license.dat
+docker/kingbase/*.tar
+docker/kingbase/*.zip
+docker/kingbase/*.rpm
+docker/dameng/dm.key

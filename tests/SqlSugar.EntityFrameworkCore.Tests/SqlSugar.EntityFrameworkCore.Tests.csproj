@@ -22,6 +22,8 @@
     <PackageReference Include="Npgsql" />
     <!-- 达梦真连测试驱动（默认不跑；WTA_TEST_DM=1 时启用）。 -->
     <PackageReference Include="SqlSugarCore.Dm" />
+    <!-- 人大金仓真连测试驱动（默认不跑；WTA_TEST_KINGBASE=1 时启用）。 -->
+    <PackageReference Include="SqlSugarCore.Kdbndp" />
     <!-- 与 EF 官方 SQLite Provider 做**行为对照**（结果一致性验收）；README 已把 EFCore.Sqlite 定为行为基准。 -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

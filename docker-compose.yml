@@ -67,10 +67,39 @@ services:
       SYSAUDITOR_PWD: ${DM_SYSAUDITOR_PWD:-Sysdba001}
     ports:
       - "55236:5236"
-    volumes:
-      - dameng-data:/dbdata
-      - dameng-arch:/dbarch
+    # 数据/归档使用容器层临时目录，不声明数据卷。
+    # 可选：达梦官方从 /opt/dmdbms/bin/dm.key 读取 license；未挂载时使用默认试用授权。
+    # - ./docker/dameng/dm.key:/opt/dmdbms/bin/dm.key:ro
 
-volumes:
-  dameng-data:
-  dameng-arch:
+  # 可选真连矩阵：仅当 WTA_TEST_KINGBASE=1 时由 run-tests-all-databases.sh 启动。
+  # 镜像需先手动 docker load -i kingbase.tar；默认使用镜像内置 license，外挂配置见注释。
+  kingbase:
+    image: kingbase_v009r002c017b0006_single_x86_64:v1
+    container_name: sqlsugar-efcore-kingbase
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      NEED_START: "yes"
+      DB_USER: ${KINGBASE_DB_USER:-system}
+      DB_PASSWORD: "${KINGBASE_DB_PASSWORD:-12345678ab}"
+      DB_MODE: oracle
+      ENCODING: UTF-8
+    ports:
+      - "55421:54321"
+    # 数据使用容器层临时目录，不声明数据卷。
+    # 默认使用镜像内置 license。可选：外挂与镜像版本匹配的 license.dat，版本不匹配会报 productVersion check failed。
+    # 启用外挂时需自行添加 volumes 并取消下面 entrypoint 与 license-src 挂载两处注释。
+    # entrypoint:
+    #   - /bin/bash
+    #   - -c
+    #   - |
+    #     cp /home/kingbase/license-src/license.dat /home/kingbase/install/kingbase/bin/license.dat
+    #     exec /home/kingbase/docker-entrypoint.sh "$$@"
+    #   - --
+    # - ./docker/kingbase/license.dat:/home/kingbase/license-src/license.dat:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/home/kingbase/install/kingbase/bin/ksql -U \"$${DB_USER}\" -d kingbase -p 54321 -c 'SELECT 1;' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 120s

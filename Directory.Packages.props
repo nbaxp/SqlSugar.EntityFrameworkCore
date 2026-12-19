@@ -19,6 +19,8 @@
     <PackageVersion Include="Npgsql" Version="10.0.0" />
     <!-- 达梦测试驱动（仅测试工程引用；不是 Provider 包的运行时依赖）。 -->
     <PackageVersion Include="SqlSugarCore.Dm" Version="8.8.2" />
+    <!-- 人大金仓测试驱动（仅测试工程引用；不是 Provider 包的运行时依赖）。 -->
+    <PackageVersion Include="SqlSugarCore.Kdbndp" Version="9.3.8.413" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Specification.Tests" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

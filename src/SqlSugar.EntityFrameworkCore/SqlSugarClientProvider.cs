@@ -82,10 +82,16 @@ public sealed class SqlSugarClientProvider : IDisposable
             }
         });
 
-        // 达梦默认把表名自动转大写，与 EF 模型里的 quoted 小写表名不一致 → 只针对达梦关闭自动大写。
-        if (extension.DbType == global::SqlSugar.DbType.Dm)
+        // 达梦/人大金仓默认把表名自动转大写，与 EF 模型里的 quoted 小写表名不一致 → 只针对这两家关闭自动大写。
+        if (extension.DbType is global::SqlSugar.DbType.Dm or global::SqlSugar.DbType.Kdbndp)
         {
             client.CurrentConnectionConfig.MoreSettings!.IsAutoToUpper = false;
+        }
+
+        // 人大金仓官方建议 R6 Oracle 模式；SqlSugar 需显式匹配，否则系统表/DDL 会错配。
+        if (extension.DbType == global::SqlSugar.DbType.Kdbndp)
+        {
+            client.CurrentConnectionConfig.MoreSettings!.DatabaseModel = global::SqlSugar.DbType.Oracle;
         }
 
         // 采用外部连接（与 ADO.NET 共用）：连接由调用方持有/开关，Provider 不自动关闭。

@@ -8,7 +8,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
 /// 真连数据库的同一组用例：每个 DbType 独立建库、执行相同语义、结束时清库。
-/// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 再追加达梦。
+/// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 追加达梦；WTA_TEST_KINGBASE=1 追加人大金仓。
 /// </summary>
 public class SqlSugarMultiDatabaseTests
 {
@@ -29,6 +29,11 @@ public class SqlSugarMultiDatabaseTests
                 data.Add(DbType.Dm);
             }
 
+            if (Environment.GetEnvironmentVariable("WTA_TEST_KINGBASE") == "1")
+            {
+                data.Add(DbType.Kdbndp);
+            }
+
             return data;
         }
     }
@@ -39,6 +44,11 @@ public class SqlSugarMultiDatabaseTests
     {
         await using var database = await MultiDatabaseTestDatabase.CreateAsync(dbType);
 
+        if (dbType == DbType.Kdbndp)
+        {
+            Assert.Equal("oracle", (await database.ScalarAsync("show database_mode;"))?.Trim().ToLowerInvariant());
+        }
+
         int id;
         await using (var context = new TaggedDbContext(database.TaggedOptions))
         {
@@ -48,7 +58,7 @@ public class SqlSugarMultiDatabaseTests
             id = record.Id;
         }
 
-        Assert.Equal("v:alpha", await database.ScalarAsync($"SELECT Tag FROM tagged_records WHERE Id = {id}"));
+        Assert.Equal("v:alpha", await database.ScalarAsync(Sql(dbType, $"SELECT Tag FROM tagged_records WHERE Id = {id}")));
 
         await using (var context = new TaggedDbContext(database.TaggedOptions))
         {
@@ -58,8 +68,8 @@ public class SqlSugarMultiDatabaseTests
             Assert.Equal(1, await context.SaveChangesAsync());
         }
 
-        Assert.Equal("v:beta", await database.ScalarAsync($"SELECT Tag FROM tagged_records WHERE Id = {id}"));
-        Assert.Equal("n2", await database.ScalarAsync($"SELECT Note FROM tagged_records WHERE Id = {id}"));
+        Assert.Equal("v:beta", await database.ScalarAsync(Sql(dbType, $"SELECT Tag FROM tagged_records WHERE Id = {id}")));
+        Assert.Equal("n2", await database.ScalarAsync(Sql(dbType, $"SELECT Note FROM tagged_records WHERE Id = {id}")));
 
         await using (var context = new TaggedDbContext(database.TaggedOptions))
         {
@@ -68,7 +78,7 @@ public class SqlSugarMultiDatabaseTests
             Assert.Equal(1, await context.SaveChangesAsync());
         }
 
-        Assert.Equal("0", await database.ScalarAsync($"SELECT COUNT(*) FROM tagged_records WHERE Id = {id}"));
+        Assert.Equal("0", await database.ScalarAsync(Sql(dbType, $"SELECT COUNT(*) FROM tagged_records WHERE Id = {id}")));
     }
 
     [Theory]
@@ -85,6 +95,15 @@ public class SqlSugarMultiDatabaseTests
             await transaction.RollbackAsync();
         }
 
-        Assert.Equal("0", await database.ScalarAsync("SELECT COUNT(*) FROM tagged_records"));
+        Assert.Equal("0", await database.ScalarAsync(Sql(dbType, "SELECT COUNT(*) FROM tagged_records")));
     }
+
+    // 人大金仓 Oracle 模式下裸标识符按大写解析，而 EF 建表保留模型里的大小写 → 原始 SQL 需显式加引号。
+    private static string Sql(DbType dbType, string sql)
+        => dbType == DbType.Kdbndp
+            ? sql.Replace("tagged_records", "\"tagged_records\"", StringComparison.Ordinal)
+                 .Replace("Tag", "\"Tag\"", StringComparison.Ordinal)
+                 .Replace("Note", "\"Note\"", StringComparison.Ordinal)
+                 .Replace("Id", "\"Id\"", StringComparison.Ordinal)
+            : sql;
 }

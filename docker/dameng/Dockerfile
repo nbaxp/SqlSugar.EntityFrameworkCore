@@ -83,7 +83,6 @@ RUN chmod 755 /soft/entrypoint.sh
 
 WORKDIR ${DM_HOME}
 EXPOSE 5236
-VOLUME ["/dbdata", "/dbarch"]
 
 HEALTHCHECK --interval=10s --timeout=10s --retries=20 --start-period=120s \
   CMD /opt/dmdbms/bin/disql "SYSDBA/${SYSDBA_PWD}@localhost:${PORT_NUM}" -e "SELECT 1;" >/dev/null 2>&1 || exit 1
