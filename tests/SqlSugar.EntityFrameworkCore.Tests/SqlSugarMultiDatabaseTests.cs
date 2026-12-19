@@ -8,7 +8,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
 /// 真连数据库的同一组用例：每个 DbType 独立建库、执行相同语义、结束时清库。
-/// 默认只跑 SQLite；脚本设置 WTA_TEST_ALL_DB=1 后扩展到 MySQL / PostgreSQL。
+/// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 再追加达梦。
 /// </summary>
 public class SqlSugarMultiDatabaseTests
 {
@@ -22,6 +22,11 @@ public class SqlSugarMultiDatabaseTests
             {
                 data.Add(DbType.MySql);
                 data.Add(DbType.PostgreSQL);
+            }
+
+            if (Environment.GetEnvironmentVariable("WTA_TEST_DM") == "1")
+            {
+                data.Add(DbType.Dm);
             }
 
             return data;

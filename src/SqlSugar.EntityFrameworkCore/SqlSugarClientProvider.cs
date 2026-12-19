@@ -82,6 +82,12 @@ public sealed class SqlSugarClientProvider : IDisposable
             }
         });
 
+        // 达梦默认把表名自动转大写，与 EF 模型里的 quoted 小写表名不一致 → 只针对达梦关闭自动大写。
+        if (extension.DbType == global::SqlSugar.DbType.Dm)
+        {
+            client.CurrentConnectionConfig.MoreSettings!.IsAutoToUpper = false;
+        }
+
         // 采用外部连接（与 ADO.NET 共用）：连接由调用方持有/开关，Provider 不自动关闭。
         _usesExternalConnection = extension.Connection is not null;
         if (extension.Connection is { } externalConnection)

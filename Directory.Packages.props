@@ -17,6 +17,8 @@
     <!-- 真连 MySQL / PostgreSQL 的测试客户端（不是 SQL 生成探针）。 -->
     <PackageVersion Include="MySqlConnector" Version="2.6.2" />
     <PackageVersion Include="Npgsql" Version="10.0.0" />
+    <!-- 达梦测试驱动（仅测试工程引用；不是 Provider 包的运行时依赖）。 -->
+    <PackageVersion Include="SqlSugarCore.Dm" Version="8.8.2" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Specification.Tests" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

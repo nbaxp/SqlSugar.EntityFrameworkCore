@@ -69,10 +69,11 @@ services.AddDbContext<AppDbContext>(options =>
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
 dotnet test                                                       # 默认：SQLite（自建 328 + 官方 3 = 331）
 bash run-tests-all-databases.sh                                   # 全量：先启 compose，WTA_TEST_ALL_DB=1，自建 332 + 官方 3 = 335
+WTA_TEST_DM=1 bash run-tests-all-databases.sh                    # 可选：额外启动达梦，自建 334 + 官方 3 = 337
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 ```
 
-SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本真连 SQLite / MySQL / PostgreSQL。已实测默认 331/331、全量 335/335，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
+SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本真连 SQLite / MySQL / PostgreSQL。达梦为可选矩阵：`WTA_TEST_DM=1` 时额外启动 compose 中的 dameng 服务，跑 2 条真连用例；默认与 CI 全量计数不变。已实测默认 331/331、全量 335/335、达梦可选矩阵 337/337，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
 
 官方 Specification Tests 默认跑 `CompositeKeyEndToEndTestBase`（3 用例）；未接入基类的阻塞点是 SqlSugar 模型限制（非 public 构造函数、field-only 映射、异型主键），见《已知限制》与《待办》。接入过程反哺的已落地修复：`[NotMapped]`/`Ignore()` 属性不再建列；插入前同步 EF 当前值并按外键依赖排序；投影到无无参构造类型时回退客户端求值；空 `Guid` 主键写回 `Guid.Empty`；`ITypeMappingSource` 注册为 Singleton；自增映射收窄为单列整型主键。
 
@@ -217,6 +218,7 @@ SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用
 19. SQLite 下 `long` 自增主键不可用：SqlSugar 映射为 `bigint`，而 SQLite `AUTOINCREMENT` 只允许 `INTEGER PRIMARY KEY`，建表失败；Provider 不写方言兜底，`int` 自增不受影响。
 20. JSON 列（`ToJson`）未支持：SqlSugar 会把 owned 类型当独立表建、主表无 JSON 列、读回默认值即静默错误；Provider 改为明确报错。重做前提：SqlSugar 支持 JSON 列映射，或改走自建列映射/物化。
 21. NULL 列读回保留属性初值：SqlSugar 物化时对 `DBNull` 不赋值；可空列不要给非 null 初值（如 `= string.Empty`），否则数据库 `NULL` 读成初值。Provider 无法区分，故不补偿。
+22. 达梦（`DbType.Dm`）：SqlSugar 支持 ORM 映射，但达梦不支持运行时 `CREATE DATABASE`——数据库/实例必须预先存在，Provider 的 `EnsureCreated()` 也不再尝试建库；隔离由调用方按 `SCHEMA=...` 建 schema 实现。可选真连测试用固定库 + 随机 schema，默认不启动达梦容器。
 
 ## 能力 ↔ 测试对照表（覆盖审计用）
 
@@ -286,6 +288,7 @@ SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用
 | 宽模型建库（多实体/复合主键/外键/唯一索引/精度/枚举）                 | SqlSugarWideModelEnsureCreatedTests                                                                                                                                                                 | `宽模型_一次建全表_二次调用返回false`                                                                                                   |
 | 物化路径等价（ToListAsync/GetAsyncEnumerable/EF）                     | SqlSugarMaterializationEquivalenceTests                                                                                                                                                             | `两条物化路径_同查询结果等价`                                                                                                           |
 | SaveChanges 失败异常契约（DbUpdateException + 回滚）                  | SqlSugarSaveChangesTests                                                                                                                                                                            | 自动事务失败整体回滚 / `Never` 时残留部分写入                                                                                           |
+| 真连多库 CRUD/事务矩阵（SQLite/MySQL/PG；达梦可选）                   | SqlSugarMultiDatabaseTests                                                                                                                                                                          | `三方数据库_增删改查与值转换真实落库`、`三方数据库_事务回滚后数据不存在`                                                                |
 | 官方规格测试                                                          | `…SpecificationTests/`                                                                                                                                                                              | `CompositeKeyEndToEndTestBase` 3 个用例                                                                                                 |
 
 ## 参考资料缓存（`.refs`，不入库）

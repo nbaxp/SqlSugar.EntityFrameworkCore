@@ -36,9 +36,12 @@ internal static class SqlSugarDialect
         return string.Concat(name.AsSpan(0, maxLength - 9), "_", hash);
     }
 
-    /// <summary>库不存在时是否需要显式建库（SQLite 连接即建文件 → 否；服务型库如 MySQL → 是）。</summary>
+    /// <summary>
+    /// 库不存在时是否需要显式建库（SQLite 连接即建文件 → 否；服务型库如 MySQL → 是）。
+    /// 达梦不支持运行时 CREATE DATABASE（只支持 CREATE SCHEMA），库必须预先存在 → 否。
+    /// </summary>
     public static bool RequiresExplicitDatabaseCreation(global::SqlSugar.DbType dbType)
-        => dbType != global::SqlSugar.DbType.Sqlite;
+        => dbType is not global::SqlSugar.DbType.Sqlite and not global::SqlSugar.DbType.Dm;
 
     /// <summary>从 SQLite 连接串取 DataSource（兼容 <c>DataSource=</c> / <c>Data Source=</c>，忽略大小写与空白）。</summary>
     public static string? TryGetSqliteDataSource(string? connectionString)
@@ -103,7 +106,7 @@ internal static class SqlSugarDialect
     {
         global::SqlSugar.DbType.SqlServer => "nvarchar(max)",
         global::SqlSugar.DbType.MySql => "longtext",
-        global::SqlSugar.DbType.Oracle => "clob",
+        global::SqlSugar.DbType.Oracle or global::SqlSugar.DbType.Dm => "clob",
         _ => "text",
     };
 
@@ -119,6 +122,7 @@ internal static class SqlSugarDialect
             global::SqlSugar.DbType.SqlServer => bounded ? $"nvarchar({maxLength})" : "nvarchar(max)",
             // Oracle 没有 text/nvarchar(max)：有长度用 varchar2(N)，不限长用 clob（AL32UTF8 库下 varchar2 即 Unicode）。
             global::SqlSugar.DbType.Oracle => bounded ? $"varchar2({maxLength})" : "clob",
+            global::SqlSugar.DbType.Dm => bounded ? $"varchar({maxLength})" : "clob",
             _ => bounded ? $"varchar({maxLength})" : UnlimitedStringType(dbType),
         };
     }

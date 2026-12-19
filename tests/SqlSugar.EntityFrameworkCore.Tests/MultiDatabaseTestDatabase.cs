@@ -1,5 +1,7 @@
 using System.Data.Common;
 
+using Dm;
+
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,7 +14,7 @@ using SqlSugar;
 namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
-/// 真连 SQLite / MySQL / PostgreSQL 的一次性测试库：建库、建表、读写原始连接与清理都按 DbType 分派。
+/// 真连 SQLite / MySQL / PostgreSQL / 达梦的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
 /// 连不上数据库时直接抛异常，不跳过。
 /// </summary>
 internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
@@ -69,6 +71,18 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                     return database;
                 }
 
+            case DbType.Dm:
+                {
+                    // 达梦不支持 CREATE DATABASE：数据库实例必须先存在，用随机 schema 隔离每个用例。
+                    var schema = $"WTA_EF_{Guid.NewGuid():N}";
+                    var admin = DmAdminConnection;
+                    await ExecuteAdminAsync(dbType, admin, $"CREATE SCHEMA {QuoteIdentifier(dbType, schema)}").ConfigureAwait(false);
+                    var connection = new DmConnectionStringBuilder(admin) { Schema = schema }.ConnectionString;
+                    var database = new MultiDatabaseTestDatabase(dbType, connection, schema, null);
+                    await database.EnsureCreatedAsync().ConfigureAwait(false);
+                    return database;
+                }
+
             default:
                 throw new NotSupportedException($"测试矩阵不支持 {dbType}。");
         }
@@ -79,6 +93,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         DbType.Sqlite => new SqliteConnection(ConnectionString),
         DbType.MySql => new MySqlConnection(ConnectionString),
         DbType.PostgreSQL => new NpgsqlConnection(ConnectionString),
+        DbType.Dm => new DmConnection(ConnectionString),
         _ => throw new NotSupportedException($"测试矩阵不支持 {DbType}。")
     };
 
@@ -103,7 +118,30 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
 
         if (_databaseName is not null)
         {
-            var admin = DbType == DbType.MySql ? MySqlAdminConnection : PostgresAdminConnection;
+            var admin = DbType switch
+            {
+                DbType.MySql => MySqlAdminConnection,
+                DbType.PostgreSQL => PostgresAdminConnection,
+                DbType.Dm => DmAdminConnection,
+                _ => throw new NotSupportedException($"测试矩阵不支持 {DbType}。")
+            };
+
+            if (DbType == DbType.Dm)
+            {
+                // 达梦只建/删 schema；先清池，避免池化连接挡住 DROP SCHEMA。
+                await using (var connection = new DmConnection(admin))
+                {
+                    await connection.OpenAsync().ConfigureAwait(false);
+                    connection.ClearAllPools(true);
+                }
+
+                await ExecuteAdminAsync(
+                        DbType,
+                        admin,
+                        $"DROP SCHEMA IF EXISTS {QuoteIdentifier(DbType, _databaseName)} CASCADE")
+                    .ConfigureAwait(false);
+                return;
+            }
 
             if (DbType == DbType.PostgreSQL)
             {
@@ -137,6 +175,10 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         => Environment.GetEnvironmentVariable("WTA_TEST_POSTGRES")
            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Password=postgres;Database=dev;";
 
+    private static string DmAdminConnection
+        => Environment.GetEnvironmentVariable("WTA_TEST_DM_CONNECTION")
+           ?? "Server=127.0.0.1;Port=55236;User Id=SYSDBA;PWD=SYSDBA001;DATABASE=DAMENG;";
+
     private static string QuoteIdentifier(DbType dbType, string name)
         => dbType == DbType.MySql ? $"`{name}`" : $"\"{name}\"";
 
@@ -146,6 +188,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         {
             DbType.MySql => new MySqlConnection(connectionString),
             DbType.PostgreSQL => new NpgsqlConnection(connectionString),
+            DbType.Dm => new DmConnection(connectionString),
             _ => throw new NotSupportedException($"测试矩阵不支持 {dbType}。")
         };
 

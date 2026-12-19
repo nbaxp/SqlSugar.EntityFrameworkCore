@@ -4,12 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+services=(mysql postgres)
+if [[ "${WTA_TEST_DM:-0}" == "1" ]]; then
+  services+=(dameng)
+fi
+
 initial_running="$(docker compose ps --status running --services | tr -d '\r')"
-docker compose up -d --wait
+docker compose up -d --wait "${services[@]}"
 
 cleanup() {
   current_running="$(docker compose ps --status running --services | tr -d '\r')"
-  for service in mysql postgres; do
+  for service in "${services[@]}"; do
     if ! printf '%s\n' "$initial_running" | grep -qx "$service" \
       && printf '%s\n' "$current_running" | grep -qx "$service"; then
       docker compose stop "$service"
