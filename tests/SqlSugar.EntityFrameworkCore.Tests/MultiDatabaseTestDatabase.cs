@@ -16,7 +16,7 @@ using SqlSugar;
 namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
-/// 真连 SQLite / MySQL / PostgreSQL / 达梦 / 人大金仓 / openGauss 的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
+/// 真连 SQLite / MySQL / PostgreSQL / 达梦 / 人大金仓 / openGauss / Doris 的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
 /// 连不上数据库时直接抛异常，不跳过。
 /// </summary>
 internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
@@ -55,6 +55,18 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                 {
                     var name = $"wta_ef_{Guid.NewGuid():N}";
                     var admin = MySqlAdminConnection;
+                    await ExecuteAdminAsync(dbType, admin, $"CREATE DATABASE {QuoteIdentifier(dbType, name)}").ConfigureAwait(false);
+                    var connection = new MySqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
+                    var database = new MultiDatabaseTestDatabase(dbType, connection, name, null);
+                    await database.EnsureCreatedAsync().ConfigureAwait(false);
+                    return database;
+                }
+
+            case DbType.Doris:
+                {
+                    // Doris 走 MySqlConnector，沿用 MySQL 的随机库隔离；连接串带 Pooling=false（特殊网络下报 Unsupported command）。
+                    var name = $"wta_ef_{Guid.NewGuid():N}";
+                    var admin = DorisAdminConnection;
                     await ExecuteAdminAsync(dbType, admin, $"CREATE DATABASE {QuoteIdentifier(dbType, name)}").ConfigureAwait(false);
                     var connection = new MySqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
                     var database = new MultiDatabaseTestDatabase(dbType, connection, name, null);
@@ -118,6 +130,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
     {
         DbType.Sqlite => new SqliteConnection(ConnectionString),
         DbType.MySql => new MySqlConnection(ConnectionString),
+        DbType.Doris => new MySqlConnection(ConnectionString),
         DbType.PostgreSQL => new NpgsqlConnection(ConnectionString),
         DbType.Dm => new DmConnection(ConnectionString),
         DbType.Kdbndp => new KdbndpConnection(ConnectionString),
@@ -149,6 +162,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
             var admin = DbType switch
             {
                 DbType.MySql => MySqlAdminConnection,
+                DbType.Doris => DorisAdminConnection,
                 DbType.PostgreSQL => PostgresAdminConnection,
                 DbType.Dm => DmAdminConnection,
                 DbType.Kdbndp => KingbaseAdminConnection,
@@ -206,6 +220,10 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         => Environment.GetEnvironmentVariable("WTA_TEST_MYSQL")
            ?? "Server=127.0.0.1;Port=53306;Database=dev;Uid=root;Pwd=root;";
 
+    private static string DorisAdminConnection
+        => Environment.GetEnvironmentVariable("WTA_TEST_DORIS_CONNECTION")
+           ?? "Server=127.0.0.1;Port=59030;Uid=root;Pwd=;Pooling=false;";
+
     private static string PostgresAdminConnection
         => Environment.GetEnvironmentVariable("WTA_TEST_POSTGRES")
            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Password=postgres;Database=dev;";
@@ -223,13 +241,14 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
            ?? "Host=127.0.0.1;Port=55433;Username=gaussdb;Password=OpenGauss@123;Database=postgres;No Reset On Close=true;";
 
     private static string QuoteIdentifier(DbType dbType, string name)
-        => dbType == DbType.MySql ? $"`{name}`" : $"\"{name}\"";
+        => dbType is DbType.MySql or DbType.Doris ? $"`{name}`" : $"\"{name}\"";
 
     private static async Task ExecuteAdminAsync(DbType dbType, string connectionString, string sql)
     {
         await using DbConnection connection = dbType switch
         {
             DbType.MySql => new MySqlConnection(connectionString),
+            DbType.Doris => new MySqlConnection(connectionString),
             DbType.PostgreSQL => new NpgsqlConnection(connectionString),
             DbType.Dm => new DmConnection(connectionString),
             DbType.Kdbndp => new KdbndpConnection(connectionString),

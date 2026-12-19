@@ -126,3 +126,16 @@ services:
       timeout: 10s
       retries: 30
       start_period: 180s
+
+  # 可选真连矩阵：仅当 WTA_TEST_DORIS=1 时由 run-tests-all-databases.sh 启动。
+  # 官方 all-in-one 镜像（FE+BE 单容器，root 无密码，MySQL 协议端口 9030），沿用镜像自带健康探针。
+  doris:
+    image: apache/doris:all-in-one-4.1.3
+    container_name: sqlsugar-efcore-doris
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "59030:9030"
+      - "58030:8030"
+      - "58040:8040"
+    # 数据使用容器层临时目录，不声明数据卷。

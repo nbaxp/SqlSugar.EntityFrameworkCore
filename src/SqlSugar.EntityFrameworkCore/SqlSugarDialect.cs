@@ -24,6 +24,68 @@ internal static class SqlSugarDialect
         _ => $"\"{name}\"",
     };
 
+    private static long _dorisIdentitySeed = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    /// <summary>是否是需要升宽为 bigint 的窄整型（Doris 的 AUTO_INCREMENT 列必须是 BIGINT，int/short/byte 等不满足）。</summary>
+    public static bool IsNarrowInteger(Type clrType) => clrType is not null && (
+        clrType == typeof(int) || clrType == typeof(short) || clrType == typeof(byte)
+        || clrType == typeof(sbyte) || clrType == typeof(uint) || clrType == typeof(ushort));
+
+    /// <summary>Doris 既不支持 LAST_INSERT_ID，MySqlConnector 也读不到 OK 包里的 insert id，需由客户端生成主键。</summary>
+    public static bool NeedsClientGeneratedIdentity(global::SqlSugar.DbType dbType)
+        => dbType == global::SqlSugar.DbType.Doris;
+
+    /// <summary>
+    /// Doris 的 MySqlConnector 驱动事务 API 不会真正回滚显式 WRITE；需固定连接并直接执行 BEGIN/COMMIT/ROLLBACK。
+    /// </summary>
+    public static bool RequiresSqlTransactionStatements(global::SqlSugar.DbType dbType)
+        => dbType == global::SqlSugar.DbType.Doris;
+
+    /// <summary>
+    /// 生成 Doris 整型主键：以秒级时间戳起步，进程内递增。Doris 会原样保留用户提供的非 null 自增列值。
+    /// 多进程同时写同一张表时仍需由业务保证主键空间不冲突。
+    /// </summary>
+    public static object NextDorisIdentity(Type clrType)
+    {
+        var value = Interlocked.Increment(ref _dorisIdentitySeed);
+        if (clrType == typeof(long))
+        {
+            return value;
+        }
+
+        if (clrType == typeof(int))
+        {
+            return unchecked((int)value);
+        }
+
+        if (clrType == typeof(short))
+        {
+            return unchecked((short)value);
+        }
+
+        if (clrType == typeof(byte))
+        {
+            return unchecked((byte)value);
+        }
+
+        if (clrType == typeof(sbyte))
+        {
+            return unchecked((sbyte)value);
+        }
+
+        if (clrType == typeof(uint))
+        {
+            return unchecked((uint)value);
+        }
+
+        if (clrType == typeof(ushort))
+        {
+            return unchecked((ushort)value);
+        }
+
+        throw new NotSupportedException($"Doris 不支持类型 {clrType.Name} 的客户端主键生成。");
+    }
+
     /// <summary>标识符名上限 63（MySQL 64 / PostgreSQL 63 / SqlServer 128 的安全上界）；超长则截断 + 短哈希保证唯一。</summary>
     public static string LimitIdentifier(string name, int maxLength = 63)
     {

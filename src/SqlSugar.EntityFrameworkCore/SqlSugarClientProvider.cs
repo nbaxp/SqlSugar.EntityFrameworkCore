@@ -22,6 +22,9 @@ public sealed class SqlSugarClientProvider : IDisposable
     /// <summary>当前作用域的 SqlSugar 客户端。</summary>
     public SqlSugarClient Client => _client ??= CreateClient();
 
+    /// <summary>用户配置的原始数据库类型（SqlSugar 会把 Doris 等内部改写为 MySql，写入路径需要原始值）。</summary>
+    public global::SqlSugar.DbType DbType { get; private set; } = global::SqlSugar.DbType.Sqlite;
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -59,6 +62,7 @@ public sealed class SqlSugarClientProvider : IDisposable
         var options = _currentDbContext.Context.GetService<IDbContextOptions>();
         var extension = options.FindExtension<SqlSugarOptionsExtension>()
                         ?? throw new InvalidOperationException("DbContext 尚未配置 SqlSugar Provider，请先调用 UseSqlSugar(connectionString)。");
+        DbType = extension.DbType;
 
         // 把 EF Core 模型的表名/列名映射应用到 SqlSugar
         var externalServices = new ConfigureExternalServices();
@@ -66,12 +70,14 @@ public sealed class SqlSugarClientProvider : IDisposable
 
         var client = new SqlSugarClient(new ConnectionConfig
         {
-            // ConfigId 进 SqlSugar 全局 EntityInfo 缓存 key：每个 DbContext 独立分区，
-            // 同一 CLR 实体类型在不同上下文（前缀表名不同）不再互相覆盖。
-            ConfigId = _currentDbContext.Context.GetType().Name,
+            // ConfigId 进 SqlSugar 全局 EntityInfo 缓存 key：按 DbContext 类型 + 数据库类型分区，
+            // 同一 CLR 实体类型在不同上下文或不同数据库（列类型/方言不同）不再互相覆盖。
+            ConfigId = $"{_currentDbContext.Context.GetType().Name}_{extension.DbType}",
             ConnectionString = EnsureForeignKeyEnforcement(extension),
             DbType = extension.DbType,
-            IsAutoCloseConnection = extension.Connection is null && extension.IsAutoCloseConnection,
+            IsAutoCloseConnection = extension.Connection is null
+                                    && extension.IsAutoCloseConnection
+                                    && !SqlSugarDialect.RequiresSqlTransactionStatements(extension.DbType),
             ConfigureExternalServices = externalServices,
             // 模型里**所有**枚举都走字符串值转换时，让 SqlSugar 自己按字符串写入/读取/绑定参数：
             // 否则它按属性类型把枚举强转成数字，插入就必须“先写原值、再补一条 UPDATE 写字符串”（且严格库会因类型不符报错）。
@@ -96,6 +102,12 @@ public sealed class SqlSugarClientProvider : IDisposable
 
         // GaussDB/openGauss 用 Npgsql 连接时，SqlSugar 默认发出的 nvarchar 类型服务端不认，需禁用。
         if (extension.DbType is global::SqlSugar.DbType.GaussDB or global::SqlSugar.DbType.OpenGauss)
+        {
+            client.CurrentConnectionConfig.MoreSettings!.DisableNvarchar = true;
+        }
+
+        // Doris 不认 nvarchar 类型，需禁用。
+        if (extension.DbType == global::SqlSugar.DbType.Doris)
         {
             client.CurrentConnectionConfig.MoreSettings!.DisableNvarchar = true;
         }

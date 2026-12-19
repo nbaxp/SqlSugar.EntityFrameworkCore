@@ -36,7 +36,7 @@ public sealed class SqlSugarDatabase : Database
 
         try
         {
-            var affected = new SqlSugarUpdateExecutor(client).SaveChanges(entries);
+            var affected = new SqlSugarUpdateExecutor(client, _clientProvider.DbType).SaveChanges(entries);
             if (useOwnTransaction)
             {
                 client.Ado.CommitTran();
@@ -69,7 +69,7 @@ public sealed class SqlSugarDatabase : Database
 
         try
         {
-            var affected = await new SqlSugarUpdateExecutor(client)
+            var affected = await new SqlSugarUpdateExecutor(client, _clientProvider.DbType)
                 .SaveChangesAsync(entries, cancellationToken)
                 .ConfigureAwait(false);
 
@@ -97,7 +97,9 @@ public sealed class SqlSugarDatabase : Database
     /// </summary>
     private bool ShouldUseOwnTransaction(SqlSugarClient client, IList<IUpdateEntry> entries)
     {
-        if (entries.Count == 0 || client.Ado.IsAnyTran())
+        if (entries.Count == 0
+            || client.Ado.IsAnyTran()
+            || _currentDbContext.Context.Database.CurrentTransaction is not null)
         {
             return false;
         }

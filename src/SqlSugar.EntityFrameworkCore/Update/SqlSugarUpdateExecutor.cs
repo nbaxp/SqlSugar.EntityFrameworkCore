@@ -24,8 +24,13 @@ internal sealed class SqlSugarUpdateExecutor
     private static readonly MethodInfo DeleteAsyncMethod = GetCore(nameof(DeleteCoreAsync));
 
     private readonly SqlSugarClient _client;
+    private readonly global::SqlSugar.DbType _dbType;
 
-    public SqlSugarUpdateExecutor(SqlSugarClient client) => _client = client;
+    public SqlSugarUpdateExecutor(SqlSugarClient client, global::SqlSugar.DbType dbType)
+    {
+        _client = client;
+        _dbType = dbType;
+    }
 
     /// <summary>按依赖顺序写入全部变更条目（父实体先于子实体，避免外键落成默认值），返回受影响行数。</summary>
     public int SaveChanges(IList<IUpdateEntry> entries)
@@ -71,13 +76,21 @@ internal sealed class SqlSugarUpdateExecutor
 
     #region 同步写入
 
-    private static int InsertCore<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch)
+    private static int InsertCore<T>(SqlSugarClient client, global::SqlSugar.DbType dbType, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch)
         where T : class, new()
     {
         GeneratedKeyPropagator.PropagateToEntity(entry);
 
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
+        var useClientGeneratedIdentity = identityProperty is not null
+            && SqlSugarDialect.NeedsClientGeneratedIdentity(dbType);
+        if (useClientGeneratedIdentity)
+        {
+            // Insertable 在构造时就读取实体值，必须先把生成主键写入实体。
+            SetClientGeneratedIdentity(entry, identityProperty!, entity);
+        }
+
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
         var defaultProperties = GetUnassignedDefaultProperties(entry);
         var ignored = GetNullStringConvertedColumns(entry)
@@ -93,6 +106,11 @@ internal sealed class SqlSugarUpdateExecutor
         int affected;
         if (identityProperty is null)
         {
+            affected = insertable.ExecuteCommand();
+        }
+        else if (useClientGeneratedIdentity)
+        {
+            insertable = insertable.OffIdentity();
             affected = insertable.ExecuteCommand();
         }
         else
@@ -383,13 +401,21 @@ internal sealed class SqlSugarUpdateExecutor
 
     #region 异步写入
 
-    private static async Task<int> InsertCoreAsync<T>(SqlSugarClient client, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch, CancellationToken cancellationToken)
+    private static async Task<int> InsertCoreAsync<T>(SqlSugarClient client, global::SqlSugar.DbType dbType, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch, CancellationToken cancellationToken)
         where T : class, new()
     {
         GeneratedKeyPropagator.PropagateToEntity(entry);
 
         var entity = (T)entry.ToEntityEntry().Entity;
         var identityProperty = GetIdentityProperty(entry);
+        var useClientGeneratedIdentity = identityProperty is not null
+            && SqlSugarDialect.NeedsClientGeneratedIdentity(dbType);
+        if (useClientGeneratedIdentity)
+        {
+            // Insertable 在构造时就读取实体值，必须先把生成主键写入实体。
+            SetClientGeneratedIdentity(entry, identityProperty!, entity);
+        }
+
         var emptyGuidKeys = GetEmptyGuidKeyProperties(entry);
         var defaultProperties = GetUnassignedDefaultProperties(entry);
         var ignored = GetNullStringConvertedColumns(entry)
@@ -405,6 +431,11 @@ internal sealed class SqlSugarUpdateExecutor
         int affected;
         if (identityProperty is null)
         {
+            affected = await insertable.ExecuteCommandAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (useClientGeneratedIdentity)
+        {
+            insertable = insertable.OffIdentity();
             affected = await insertable.ExecuteCommandAsync(cancellationToken).ConfigureAwait(false);
         }
         else
@@ -683,6 +714,15 @@ internal sealed class SqlSugarUpdateExecutor
                                && !property.IsPrimaryKey()
                                && entry.IsModified(property));
 
+    /// <summary>把 Doris 客户端生成的主键同时写回 EF 条目和实体对象，供 SqlSugar 显式插入。</summary>
+    private static void SetClientGeneratedIdentity(IUpdateEntry entry, IProperty identityProperty, object entity)
+    {
+        var clrType = Nullable.GetUnderlyingType(identityProperty.ClrType) ?? identityProperty.ClrType;
+        var identity = SqlSugarDialect.NextDorisIdentity(clrType);
+        entry.SetStoreGeneratedValue(identityProperty, identity);
+        identityProperty.PropertyInfo?.SetValue(entity, identity);
+    }
+
     /// <summary>单列整型自增主键（StoreGenerated 场景）才回读标识值。</summary>
     private static IProperty? GetIdentityProperty(IUpdateEntry entry)
     {
@@ -791,7 +831,10 @@ internal sealed class SqlSugarUpdateExecutor
     {
         try
         {
-            return (int)method.MakeGenericMethod(entry.EntityType.ClrType).Invoke(null, [_client, entry, batch])!;
+            object?[] arguments = method == InsertMethod
+                ? [_client, _dbType, entry, batch]
+                : [_client, entry, batch];
+            return (int)method.MakeGenericMethod(entry.EntityType.ClrType).Invoke(null, arguments)!;
         }
         catch (TargetInvocationException exception) when (exception.InnerException is not null)
         {
@@ -802,9 +845,12 @@ internal sealed class SqlSugarUpdateExecutor
 
     private async Task<int> ExecuteAsync(MethodInfo method, IUpdateEntry entry, IReadOnlyList<IUpdateEntry> batch, CancellationToken cancellationToken)
     {
+        object?[] arguments = method == InsertAsyncMethod
+            ? [_client, _dbType, entry, batch, cancellationToken]
+            : [_client, entry, batch, cancellationToken];
         var task = (Task<int>)method
             .MakeGenericMethod(entry.EntityType.ClrType)
-            .Invoke(null, [_client, entry, batch, cancellationToken])!;
+            .Invoke(null, arguments)!;
 
         return await task.ConfigureAwait(false);
     }

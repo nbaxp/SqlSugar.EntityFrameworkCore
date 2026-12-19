@@ -18,13 +18,15 @@ public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
 {
     private readonly SqlSugarClient _client;
     private readonly DbTransaction? _externalTransaction;
+    private readonly bool _useSqlStatements;
     private readonly Action _onCompleted;
     private bool _completed;
 
     /// <summary>Provider 自身开启的事务。</summary>
-    public SqlSugarDbContextTransaction(SqlSugarClient client, Action onCompleted)
+    public SqlSugarDbContextTransaction(SqlSugarClient client, bool useSqlStatements, Action onCompleted)
     {
         _client = client;
+        _useSqlStatements = useSqlStatements;
         _onCompleted = onCompleted;
         TransactionId = Guid.NewGuid();
     }
@@ -53,7 +55,14 @@ public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
         {
             if (_externalTransaction is null)
             {
-                _client.Ado.CommitTran();
+                if (_useSqlStatements)
+                {
+                    _client.Ado.ExecuteCommand("COMMIT");
+                }
+                else
+                {
+                    _client.Ado.CommitTran();
+                }
             }
         }
         finally
@@ -74,7 +83,14 @@ public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
         {
             if (_externalTransaction is null)
             {
-                await _client.Ado.CommitTranAsync().ConfigureAwait(false);
+                if (_useSqlStatements)
+                {
+                    await _client.Ado.ExecuteCommandAsync("COMMIT").ConfigureAwait(false);
+                }
+                else
+                {
+                    await _client.Ado.CommitTranAsync().ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -93,9 +109,16 @@ public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
 
         try
         {
-            if (_externalTransaction is null && _client.Ado.IsAnyTran())
+            if (_externalTransaction is null)
             {
-                _client.Ado.RollbackTran();
+                if (_useSqlStatements)
+                {
+                    _client.Ado.ExecuteCommand("ROLLBACK");
+                }
+                else if (_client.Ado.IsAnyTran())
+                {
+                    _client.Ado.RollbackTran();
+                }
             }
         }
         finally
@@ -114,9 +137,16 @@ public sealed class SqlSugarDbContextTransaction : IDbContextTransaction
 
         try
         {
-            if (_externalTransaction is null && _client.Ado.IsAnyTran())
+            if (_externalTransaction is null)
             {
-                await _client.Ado.RollbackTranAsync().ConfigureAwait(false);
+                if (_useSqlStatements)
+                {
+                    await _client.Ado.ExecuteCommandAsync("ROLLBACK").ConfigureAwait(false);
+                }
+                else if (_client.Ado.IsAnyTran())
+                {
+                    await _client.Ado.RollbackTranAsync().ConfigureAwait(false);
+                }
             }
         }
         finally

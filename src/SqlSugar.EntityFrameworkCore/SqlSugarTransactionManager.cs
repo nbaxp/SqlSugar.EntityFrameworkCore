@@ -27,8 +27,17 @@ public sealed class SqlSugarTransactionManager : IRelationalTransactionManager
     {
         EnsureNoActiveTransaction();
         var client = _clientProvider.Client;
-        client.Ado.BeginTran();
-        return _currentTransaction = new SqlSugarDbContextTransaction(client, () => _currentTransaction = null);
+        var useSqlStatements = SqlSugarDialect.RequiresSqlTransactionStatements(_clientProvider.DbType);
+        if (useSqlStatements)
+        {
+            client.Ado.ExecuteCommand("BEGIN");
+        }
+        else
+        {
+            client.Ado.BeginTran();
+        }
+
+        return _currentTransaction = new SqlSugarDbContextTransaction(client, useSqlStatements, () => _currentTransaction = null);
     }
 
     /// <inheritdoc />
@@ -36,8 +45,17 @@ public sealed class SqlSugarTransactionManager : IRelationalTransactionManager
     {
         EnsureNoActiveTransaction();
         var client = _clientProvider.Client;
-        await client.Ado.BeginTranAsync().ConfigureAwait(false);
-        return _currentTransaction = new SqlSugarDbContextTransaction(client, () => _currentTransaction = null);
+        var useSqlStatements = SqlSugarDialect.RequiresSqlTransactionStatements(_clientProvider.DbType);
+        if (useSqlStatements)
+        {
+            await client.Ado.ExecuteCommandAsync("BEGIN").ConfigureAwait(false);
+        }
+        else
+        {
+            await client.Ado.BeginTranAsync().ConfigureAwait(false);
+        }
+
+        return _currentTransaction = new SqlSugarDbContextTransaction(client, useSqlStatements, () => _currentTransaction = null);
     }
 
     /// <inheritdoc />

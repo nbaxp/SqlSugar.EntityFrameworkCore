@@ -8,7 +8,7 @@ namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
 /// 真连数据库的同一组用例：每个 DbType 独立建库、执行相同语义、结束时清库。
-/// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 追加达梦；WTA_TEST_KINGBASE=1 追加人大金仓；WTA_TEST_OPENGAUSS=1 追加 openGauss。
+/// 默认只跑 SQLite；WTA_TEST_ALL_DB=1 扩展到 MySQL / PostgreSQL；WTA_TEST_DM=1 追加达梦；WTA_TEST_KINGBASE=1 追加人大金仓；WTA_TEST_OPENGAUSS=1 追加 openGauss；WTA_TEST_DORIS=1 追加 Doris。
 /// </summary>
 public class SqlSugarMultiDatabaseTests
 {
@@ -37,6 +37,11 @@ public class SqlSugarMultiDatabaseTests
             if (Environment.GetEnvironmentVariable("WTA_TEST_OPENGAUSS") == "1")
             {
                 data.Add(DbType.OpenGauss);
+            }
+
+            if (Environment.GetEnvironmentVariable("WTA_TEST_DORIS") == "1")
+            {
+                data.Add(DbType.Doris);
             }
 
             return data;

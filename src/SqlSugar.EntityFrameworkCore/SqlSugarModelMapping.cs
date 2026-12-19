@@ -129,8 +129,16 @@ internal sealed class SqlSugarModelMapping
 
                 // 列属性：可空性 / 显式列类型 / 长度
                 mapping.AddColumnFacet(mapping._nullables, entityType, tableName, property.Name, property.IsNullable);
+                // Doris 要求 AUTO_INCREMENT 列必须是 BIGINT；CLR 的 int/short/byte 自增主键一律映射为 bigint。
+                var dorisAutoIncrement = mapping._dbType == global::SqlSugar.DbType.Doris
+                    && IsStoreGeneratedIdentity(entityType, property)
+                    && SqlSugarDialect.IsNarrowInteger(property.ClrType);
                 // 显式列类型优先：已设 DataType 就不再设 Length，否则 SqlSugar 会叠加成 varchar(256)(256)
-                if (ResolveColumnType(property.PropertyInfo, property, mapping._dbType) is { } columnType)
+                if (dorisAutoIncrement)
+                {
+                    mapping.AddColumnFacet(mapping._columnTypes, entityType, tableName, property.Name, "bigint");
+                }
+                else if (ResolveColumnType(property.PropertyInfo, property, mapping._dbType) is { } columnType)
                 {
                     mapping.AddColumnFacet(mapping._columnTypes, entityType, tableName, property.Name, columnType);
                 }
