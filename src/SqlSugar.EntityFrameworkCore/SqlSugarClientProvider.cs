@@ -94,6 +94,12 @@ public sealed class SqlSugarClientProvider : IDisposable
             client.CurrentConnectionConfig.MoreSettings!.DatabaseModel = global::SqlSugar.DbType.Oracle;
         }
 
+        // GaussDB/openGauss 用 Npgsql 连接时，SqlSugar 默认发出的 nvarchar 类型服务端不认，需禁用。
+        if (extension.DbType is global::SqlSugar.DbType.GaussDB or global::SqlSugar.DbType.OpenGauss)
+        {
+            client.CurrentConnectionConfig.MoreSettings!.DisableNvarchar = true;
+        }
+
         // 采用外部连接（与 ADO.NET 共用）：连接由调用方持有/开关，Provider 不自动关闭。
         _usesExternalConnection = extension.Connection is not null;
         if (extension.Connection is { } externalConnection)

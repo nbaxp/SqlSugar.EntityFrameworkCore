@@ -12,6 +12,9 @@ fi
 if [[ "${WTA_TEST_KINGBASE:-0}" == "1" ]]; then
   services+=(kingbase)
 fi
+if [[ "${WTA_TEST_OPENGAUSS:-0}" == "1" ]]; then
+  services+=(opengauss)
+fi
 
 initial_running="$(docker compose ps --status running --services | tr -d '\r')"
 docker compose up -d --wait --build "${services[@]}"

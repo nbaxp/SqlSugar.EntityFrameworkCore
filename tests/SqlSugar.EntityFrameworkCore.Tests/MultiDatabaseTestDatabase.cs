@@ -16,7 +16,7 @@ using SqlSugar;
 namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
-/// 真连 SQLite / MySQL / PostgreSQL / 达梦 / 人大金仓的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
+/// 真连 SQLite / MySQL / PostgreSQL / 达梦 / 人大金仓 / openGauss 的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
 /// 连不上数据库时直接抛异常，不跳过。
 /// </summary>
 internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
@@ -97,6 +97,18 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                     return database;
                 }
 
+            case DbType.OpenGauss:
+                {
+                    // openGauss 用 Npgsql 连接，沿用 PostgreSQL 的随机库隔离；连接串带 No Reset On Close（服务端不支持 PG 的 DISCARD/UNLISTEN）。
+                    var name = $"wta_ef_{Guid.NewGuid():N}";
+                    var admin = OpenGaussAdminConnection;
+                    await ExecuteAdminAsync(dbType, admin, $"CREATE DATABASE {QuoteIdentifier(dbType, name)}").ConfigureAwait(false);
+                    var connection = new NpgsqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
+                    var database = new MultiDatabaseTestDatabase(dbType, connection, name, null);
+                    await database.EnsureCreatedAsync().ConfigureAwait(false);
+                    return database;
+                }
+
             default:
                 throw new NotSupportedException($"测试矩阵不支持 {dbType}。");
         }
@@ -109,6 +121,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         DbType.PostgreSQL => new NpgsqlConnection(ConnectionString),
         DbType.Dm => new DmConnection(ConnectionString),
         DbType.Kdbndp => new KdbndpConnection(ConnectionString),
+        DbType.OpenGauss => new NpgsqlConnection(ConnectionString),
         _ => throw new NotSupportedException($"测试矩阵不支持 {DbType}。")
     };
 
@@ -139,6 +152,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                 DbType.PostgreSQL => PostgresAdminConnection,
                 DbType.Dm => DmAdminConnection,
                 DbType.Kdbndp => KingbaseAdminConnection,
+                DbType.OpenGauss => OpenGaussAdminConnection,
                 _ => throw new NotSupportedException($"测试矩阵不支持 {DbType}。")
             };
 
@@ -164,7 +178,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                 // 池化连接不会随 DbContext 释放立即断开；清池后再删库。
                 KdbndpConnection.ClearAllPools();
             }
-            else if (DbType == DbType.PostgreSQL)
+            else if (DbType is DbType.PostgreSQL or DbType.OpenGauss)
             {
                 // 池化连接不会随 DbContext 释放立即断开；先清池并终止该库连接，DROP 才不会被 55006 挡住。
                 NpgsqlConnection.ClearAllPools();
@@ -204,6 +218,10 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         => Environment.GetEnvironmentVariable("WTA_TEST_KINGBASE_CONNECTION")
            ?? "Server=127.0.0.1;Port=55421;User Id=system;Password=12345678ab;Database=kingbase;";
 
+    private static string OpenGaussAdminConnection
+        => Environment.GetEnvironmentVariable("WTA_TEST_OPENGAUSS_CONNECTION")
+           ?? "Host=127.0.0.1;Port=55433;Username=gaussdb;Password=OpenGauss@123;Database=postgres;No Reset On Close=true;";
+
     private static string QuoteIdentifier(DbType dbType, string name)
         => dbType == DbType.MySql ? $"`{name}`" : $"\"{name}\"";
 
@@ -215,6 +233,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
             DbType.PostgreSQL => new NpgsqlConnection(connectionString),
             DbType.Dm => new DmConnection(connectionString),
             DbType.Kdbndp => new KdbndpConnection(connectionString),
+            DbType.OpenGauss => new NpgsqlConnection(connectionString),
             _ => throw new NotSupportedException($"测试矩阵不支持 {dbType}。")
         };
 

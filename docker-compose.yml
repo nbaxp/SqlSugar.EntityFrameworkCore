@@ -103,3 +103,26 @@ services:
       timeout: 10s
       retries: 20
       start_period: 120s
+
+  # 可选真连矩阵：仅当 WTA_TEST_OPENGAUSS=1 时由 run-tests-all-databases.sh 启动。
+  # 官方完整版镜像 opengauss/opengauss-server:latest（当前为 7.0.0-RC3）。
+  # RC3 内置 md5 认证（password_encryption_type=0），Npgsql 开箱可用，无需额外 init 脚本。
+  # 注意：opengauss/opengauss 的 lite 版（如 7.0.0-RC3.B025）缺 libopenblas.so.0 无法启动，故用 server 完整版。
+  opengauss:
+    image: opengauss/opengauss-server:latest
+    container_name: sqlsugar-efcore-opengauss
+    restart: unless-stopped
+    privileged: true
+    environment:
+      TZ: Asia/Shanghai
+      GS_PASSWORD: ${OPENGUASS_GS_PASSWORD:-OpenGauss@123}
+    ports:
+      - "55433:5432"
+    # 数据使用容器层临时目录，不声明数据卷。
+    healthcheck:
+      # 用 omm（初始化早期即存在）探活；start_period 给足初始化时间，避免早期失败触发账号锁定。
+      test: ["CMD-SHELL", "export PATH=/usr/local/opengauss/bin:$$PATH LD_LIBRARY_PATH=/usr/local/opengauss/lib:$$LD_LIBRARY_PATH; gsql -d postgres -U omm -W \"$$GS_PASSWORD\" -h 127.0.0.1 -p 5432 -c 'SELECT 1;' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 180s
