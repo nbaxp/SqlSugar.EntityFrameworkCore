@@ -4,6 +4,7 @@ using Dm;
 
 using Kdbndp;
 
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,16 +12,20 @@ using MySqlConnector;
 
 using Npgsql;
 
+using Oracle.ManagedDataAccess.Client;
+
 using SqlSugar;
 
 namespace SqlSugar.EntityFrameworkCore.Tests;
 
 /// <summary>
-/// 真连 SQLite / MySQL / PostgreSQL / 达梦 / 人大金仓 / openGauss / Doris 的一次性测试库：建库（达梦为建 schema）、建表、读写原始连接与清理都按 DbType 分派。
+/// 真连 SQLite / MySQL / PostgreSQL / SQL Server / Oracle / 达梦 / 人大金仓 / openGauss / Doris 的一次性测试库：建库（达梦为建 schema、Oracle 为建用户）、建表、读写原始连接与清理都按 DbType 分派。
 /// 连不上数据库时直接抛异常，不跳过。
 /// </summary>
 internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
 {
+    private const string OracleTestPassword = "App_2026_test";
+
     private readonly string? _databaseName;
     private readonly string? _sqlitePath;
 
@@ -70,6 +75,36 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                     await ExecuteAdminAsync(dbType, admin, $"CREATE DATABASE {QuoteIdentifier(dbType, name)}").ConfigureAwait(false);
                     var connection = new MySqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
                     var database = new MultiDatabaseTestDatabase(dbType, connection, name, null);
+                    await database.EnsureCreatedAsync().ConfigureAwait(false);
+                    return database;
+                }
+
+            case DbType.SqlServer:
+                {
+                    var name = $"wta_ef_{Guid.NewGuid():N}";
+                    var admin = SqlServerAdminConnection;
+                    await ExecuteAdminAsync(dbType, admin, $"CREATE DATABASE {QuoteIdentifier(dbType, name)}").ConfigureAwait(false);
+                    var connection = new SqlConnectionStringBuilder(admin) { InitialCatalog = name }.ConnectionString;
+                    var database = new MultiDatabaseTestDatabase(dbType, connection, name, null);
+                    await database.EnsureCreatedAsync().ConfigureAwait(false);
+                    return database;
+                }
+
+            case DbType.Oracle:
+                {
+                    // Oracle 的 schema 即用户：随机用户隔离每个用例，建表与读写都使用该用户连接。
+                    // ODP.NET 会把未加引号的用户名按大写解析，故随机名统一大写。
+                    var schema = $"WTA_EF_{Guid.NewGuid():N}".ToUpperInvariant()[..30];
+                    var admin = OracleAdminConnection;
+                    var quoted = QuoteIdentifier(dbType, schema);
+                    await ExecuteAdminAsync(dbType, admin, $"CREATE USER {quoted} IDENTIFIED BY \"{OracleTestPassword}\"").ConfigureAwait(false);
+                    await ExecuteAdminAsync(dbType, admin, $"GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE VIEW, UNLIMITED TABLESPACE TO {quoted}").ConfigureAwait(false);
+                    var connection = new OracleConnectionStringBuilder(admin)
+                    {
+                        UserID = schema,
+                        Password = OracleTestPassword
+                    }.ConnectionString;
+                    var database = new MultiDatabaseTestDatabase(dbType, connection, schema, null);
                     await database.EnsureCreatedAsync().ConfigureAwait(false);
                     return database;
                 }
@@ -131,6 +166,8 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         DbType.Sqlite => new SqliteConnection(ConnectionString),
         DbType.MySql => new MySqlConnection(ConnectionString),
         DbType.Doris => new MySqlConnection(ConnectionString),
+        DbType.SqlServer => new SqlConnection(ConnectionString),
+        DbType.Oracle => new OracleConnection(ConnectionString),
         DbType.PostgreSQL => new NpgsqlConnection(ConnectionString),
         DbType.Dm => new DmConnection(ConnectionString),
         DbType.Kdbndp => new KdbndpConnection(ConnectionString),
@@ -163,6 +200,8 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
             {
                 DbType.MySql => MySqlAdminConnection,
                 DbType.Doris => DorisAdminConnection,
+                DbType.SqlServer => SqlServerAdminConnection,
+                DbType.Oracle => OracleAdminConnection,
                 DbType.PostgreSQL => PostgresAdminConnection,
                 DbType.Dm => DmAdminConnection,
                 DbType.Kdbndp => KingbaseAdminConnection,
@@ -183,6 +222,31 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
                         DbType,
                         admin,
                         $"DROP SCHEMA IF EXISTS {QuoteIdentifier(DbType, _databaseName)} CASCADE")
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (DbType == DbType.SqlServer)
+            {
+                // 池化连接会挡住 DROP DATABASE；清池后强制断开该库连接再删除。
+                SqlConnection.ClearAllPools();
+                var quoted = QuoteIdentifier(DbType, _databaseName);
+                await ExecuteAdminAsync(
+                        DbType,
+                        admin,
+                        $"ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {quoted}")
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (DbType == DbType.Oracle)
+            {
+                // 池化会话会挡住 DROP USER；清池后连管理员强制删除用户及其 schema 对象。
+                OracleConnection.ClearAllPools();
+                await ExecuteAdminAsync(
+                        DbType,
+                        admin,
+                        $"DROP USER {QuoteIdentifier(DbType, _databaseName)} CASCADE")
                     .ConfigureAwait(false);
                 return;
             }
@@ -224,6 +288,14 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         => Environment.GetEnvironmentVariable("WTA_TEST_DORIS_CONNECTION")
            ?? "Server=127.0.0.1;Port=59030;Uid=root;Pwd=;Pooling=false;";
 
+    private static string SqlServerAdminConnection
+        => Environment.GetEnvironmentVariable("WTA_TEST_SQLSERVER_CONNECTION")
+           ?? "Server=127.0.0.1,55330;User Id=sa;Password=SqlSugar@123;Encrypt=False;TrustServerCertificate=True;";
+
+    private static string OracleAdminConnection
+        => Environment.GetEnvironmentVariable("WTA_TEST_ORACLE_CONNECTION")
+           ?? "User Id=system;Password=SqlSugar@123;Data Source=127.0.0.1:55521/FREEPDB1;";
+
     private static string PostgresAdminConnection
         => Environment.GetEnvironmentVariable("WTA_TEST_POSTGRES")
            ?? "Host=127.0.0.1;Port=55432;Username=postgres;Password=postgres;Database=dev;";
@@ -240,8 +312,12 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         => Environment.GetEnvironmentVariable("WTA_TEST_OPENGAUSS_CONNECTION")
            ?? "Host=127.0.0.1;Port=55433;Username=gaussdb;Password=OpenGauss@123;Database=postgres;No Reset On Close=true;";
 
-    private static string QuoteIdentifier(DbType dbType, string name)
-        => dbType is DbType.MySql or DbType.Doris ? $"`{name}`" : $"\"{name}\"";
+    private static string QuoteIdentifier(DbType dbType, string name) => dbType switch
+    {
+        DbType.MySql or DbType.Doris => $"`{name}`",
+        DbType.SqlServer => $"[{name}]",
+        _ => $"\"{name}\"",
+    };
 
     private static async Task ExecuteAdminAsync(DbType dbType, string connectionString, string sql)
     {
@@ -249,6 +325,8 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
         {
             DbType.MySql => new MySqlConnection(connectionString),
             DbType.Doris => new MySqlConnection(connectionString),
+            DbType.SqlServer => new SqlConnection(connectionString),
+            DbType.Oracle => new OracleConnection(connectionString),
             DbType.PostgreSQL => new NpgsqlConnection(connectionString),
             DbType.Dm => new DmConnection(connectionString),
             DbType.Kdbndp => new KdbndpConnection(connectionString),

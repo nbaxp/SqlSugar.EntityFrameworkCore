@@ -100,10 +100,12 @@ internal static class SqlSugarDialect
 
     /// <summary>
     /// 库不存在时是否需要显式建库（SQLite 连接即建文件 → 否；服务型库如 MySQL → 是）。
-    /// 达梦不支持运行时 CREATE DATABASE（只支持 CREATE SCHEMA），库必须预先存在 → 否。
+    /// 达梦、Oracle 不支持运行时 CREATE DATABASE（只支持 CREATE SCHEMA/CREATE USER），库必须预先存在 → 否。
     /// </summary>
     public static bool RequiresExplicitDatabaseCreation(global::SqlSugar.DbType dbType)
-        => dbType is not global::SqlSugar.DbType.Sqlite and not global::SqlSugar.DbType.Dm;
+        => dbType is not global::SqlSugar.DbType.Sqlite
+           and not global::SqlSugar.DbType.Dm
+           and not global::SqlSugar.DbType.Oracle;
 
     /// <summary>从 SQLite 连接串取 DataSource（兼容 <c>DataSource=</c> / <c>Data Source=</c>，忽略大小写与空白）。</summary>
     public static string? TryGetSqliteDataSource(string? connectionString)

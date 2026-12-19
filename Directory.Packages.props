@@ -16,6 +16,10 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(MicrosoftVersion)" />
     <!-- 真连 MySQL / PostgreSQL 的测试客户端（不是 SQL 生成探针）。 -->
     <PackageVersion Include="MySqlConnector" Version="2.6.2" />
+    <!-- SQL Server 真连测试驱动；仅测试工程引用。8.0 是支持 .NET 10 的 GA 版本。 -->
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <!-- Oracle 真连测试驱动；仅测试工程引用。 -->
+    <PackageVersion Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
     <PackageVersion Include="Npgsql" Version="10.0.0" />
     <!-- 达梦测试驱动（仅测试工程引用；不是 Provider 包的运行时依赖）。 -->
     <PackageVersion Include="SqlSugarCore.Dm" Version="8.8.2" />

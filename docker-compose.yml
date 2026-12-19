@@ -139,3 +139,42 @@ services:
       - "58030:8030"
       - "58040:8040"
     # 数据使用容器层临时目录，不声明数据卷。
+
+  # 可选真连矩阵：仅当 WTA_TEST_SQLSERVER=1 时由 run-tests-all-databases.sh 启动。
+  # 官方 SQL Server 2022 Linux 镜像；接受 EULA，sa 口令仅用于本地测试。
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlsugar-efcore-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-SqlSugar@123}"
+      TZ: Asia/Shanghai
+    ports:
+      - "55330:1433"
+    # 数据使用容器层临时目录，不声明数据卷。
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'SQL Server is now ready for client connections' /var/opt/mssql/log/errorlog"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # 可选真连矩阵：仅当 WTA_TEST_ORACLE=1 时由 run-tests-all-databases.sh 启动。
+  # 社区免登录镜像；faststart 变体数据库已展开，适合自动化测试；服务名为 FREEPDB1。
+  oracle:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart
+    container_name: sqlsugar-efcore-oracle
+    restart: unless-stopped
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-SqlSugar@123}
+      TZ: Asia/Shanghai
+    ports:
+      - "55521:1521"
+    # 数据使用容器层临时目录，不声明数据卷。
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s

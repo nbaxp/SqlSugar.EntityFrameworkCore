@@ -19,6 +19,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="MySqlConnector" />
+    <!-- SQL Server 真连测试驱动（默认不跑；WTA_TEST_SQLSERVER=1 时启用）。 -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <!-- Oracle 真连测试驱动（默认不跑；WTA_TEST_ORACLE=1 时启用）。 -->
+    <PackageReference Include="Oracle.ManagedDataAccess.Core" />
     <PackageReference Include="Npgsql" />
     <!-- 达梦真连测试驱动（默认不跑；WTA_TEST_DM=1 时启用）。 -->
     <PackageReference Include="SqlSugarCore.Dm" />
