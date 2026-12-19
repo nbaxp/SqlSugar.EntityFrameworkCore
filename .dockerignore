@@ -1,0 +1,11 @@
+.git
+.github
+.vscode
+node_modules
+artifacts
+TestResults
+.temp_*
+**/bin
+**/obj
+**/*.log
+*.md

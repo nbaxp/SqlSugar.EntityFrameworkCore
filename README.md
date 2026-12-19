@@ -69,11 +69,11 @@ services.AddDbContext<AppDbContext>(options =>
 dotnet build SqlSugar.EntityFrameworkCore.slnx                    # 编译（0 警 0 错）
 dotnet test                                                       # 默认：SQLite（自建 328 + 官方 3 = 331）
 bash run-tests-all-databases.sh                                   # 全量：先启 compose，WTA_TEST_ALL_DB=1，自建 332 + 官方 3 = 335
-WTA_TEST_DM=1 bash run-tests-all-databases.sh                    # 可选：额外启动达梦，自建 334 + 官方 3 = 337
+WTA_TEST_DM=1 bash run-tests-all-databases.sh                    # 可选：本地构建达梦镜像并额外启动，自建 334 + 官方 3 = 337
 dotnet run --project samples/SqlSugar.EntityFrameworkCore.Sample  # 日常自查
 ```
 
-SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本真连 SQLite / MySQL / PostgreSQL。达梦为可选矩阵：`WTA_TEST_DM=1` 时额外启动 compose 中的 dameng 服务，跑 2 条真连用例；默认与 CI 全量计数不变。已实测默认 331/331、全量 335/335、达梦可选矩阵 337/337，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
+SQLite 是行为基准（`EFCore.Sqlite` 是唯一基准），不代表推荐用 SQLite 承载目标场景；全量脚本真连 SQLite / MySQL / PostgreSQL。达梦为可选矩阵：`WTA_TEST_DM=1` 时额外启动 compose 中的 dameng 服务，跑 2 条真连用例；默认与 CI 全量计数不变。镜像由 `docker/dameng/Dockerfile` 从达梦官方 zip 本地构建，标签为 `20261104-r1`，用户与路径参照官方社区教程，不推公开仓库；数据/归档使用命名卷 `dameng-data`/`dameng-arch`，口令通过 `DM_SYSDBA_PWD`/`DM_SYSAUDITOR_PWD` 注入（本地默认 `Sysdba001`），正式部署仍需达梦正式 license。已实测默认 331/331、全量 335/335、达梦可选矩阵 337/337，全绿、0 警 0 错；宿主仓 `wta9` 的 `backend/tests/Wta.Tests` 在 `sqlite` 与 `sqlsugar-sqlite` 下双跑均 292/292（端到端脚本 `backend/tools/run-backend-integration.ps1`，可选）。sample 关键打印：租户/软删条数、`UpdatedAt.Kind=Utc`、树形子节点、字符串 Include、事务后条数、`ExecuteDelete` 后条数。
 
 官方 Specification Tests 默认跑 `CompositeKeyEndToEndTestBase`（3 用例）；未接入基类的阻塞点是 SqlSugar 模型限制（非 public 构造函数、field-only 映射、异型主键），见《已知限制》与《待办》。接入过程反哺的已落地修复：`[NotMapped]`/`Ignore()` 属性不再建列；插入前同步 EF 当前值并按外键依赖排序；投影到无无参构造类型时回退客户端求值；空 `Guid` 主键写回 `Guid.Empty`；`ITypeMappingSource` 注册为 Singleton；自增映射收窄为单列整型主键。
 

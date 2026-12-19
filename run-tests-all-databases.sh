@@ -10,7 +10,7 @@ if [[ "${WTA_TEST_DM:-0}" == "1" ]]; then
 fi
 
 initial_running="$(docker compose ps --status running --services | tr -d '\r')"
-docker compose up -d --wait "${services[@]}"
+docker compose up -d --wait --build "${services[@]}"
 
 cleanup() {
   current_running="$(docker compose ps --status running --services | tr -d '\r')"

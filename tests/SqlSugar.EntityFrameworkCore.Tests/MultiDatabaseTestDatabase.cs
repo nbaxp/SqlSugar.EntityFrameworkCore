@@ -177,7 +177,7 @@ internal sealed class MultiDatabaseTestDatabase : IAsyncDisposable
 
     private static string DmAdminConnection
         => Environment.GetEnvironmentVariable("WTA_TEST_DM_CONNECTION")
-           ?? "Server=127.0.0.1;Port=55236;User Id=SYSDBA;PWD=SYSDBA001;DATABASE=DAMENG;";
+           ?? "Server=127.0.0.1;Port=55236;User Id=SYSDBA;PWD=Sysdba001;DATABASE=DAMENG;";
 
     private static string QuoteIdentifier(DbType dbType, string name)
         => dbType == DbType.MySql ? $"`{name}`" : $"\"{name}\"";

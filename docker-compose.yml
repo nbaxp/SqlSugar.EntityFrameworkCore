@@ -40,24 +40,37 @@ services:
       start_period: 10s
 
   # 可选真连矩阵：仅当 WTA_TEST_DM=1 时由 run-tests-all-databases.sh 启动。
+  # 镜像从达梦官方 zip 本地构建，不推公开仓库；口令与持久化按部署参数化。
   dameng:
-    image: if010/dameng:latest
+    build:
+      context: .
+      dockerfile: docker/dameng/Dockerfile
+      args:
+        DM_IMAGE_VERSION: 20261104-r1
+        VCS_REF: ${GIT_COMMIT:-unknown}
+    image: dameng:20261104-r1
     container_name: sqlsugar-efcore-dameng
     restart: unless-stopped
-    privileged: true
     environment:
-      PAGE_SIZE: 16
-      LD_LIBRARY_PATH: /opt/dmdbms/bin
-      INSTANCE_NAME: sqlsugar_efcore_dm
-      UNICODE_FLAG: 1
-      CASE_SENSITIVE: 0
-      LENGTH_IN_CHAR: 1
       TZ: Asia/Shanghai
+      LD_LIBRARY_PATH: /opt/dmdbms/bin
+      DATA_DIR: /dbdata
+      ARCH_DIR: /dbarch
+      INSTANCE_NAME: sqlsugar_dm
+      PAGE_SIZE: 16
+      EXTENT_SIZE: 16
+      LOG_SIZE: 256
+      CHARSET: 1
+      CASE_SENSITIVE: 0
+      PORT_NUM: 5236
+      SYSDBA_PWD: ${DM_SYSDBA_PWD:-Sysdba001}
+      SYSAUDITOR_PWD: ${DM_SYSAUDITOR_PWD:-Sysdba001}
     ports:
       - "55236:5236"
-    healthcheck:
-      test: ["CMD", "/opt/dmdbms/bin/disql", "SYSDBA/SYSDBA001@localhost:5236", "-e", "SELECT 1;"]
-      interval: 10s
-      timeout: 10s
-      retries: 20
-      start_period: 60s
+    volumes:
+      - dameng-data:/dbdata
+      - dameng-arch:/dbarch
+
+volumes:
+  dameng-data:
+  dameng-arch:
